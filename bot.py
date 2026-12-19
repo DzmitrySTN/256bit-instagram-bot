@@ -6,7 +6,8 @@ v1: Stories каждый день + фото/карусели по плану. R
   python bot.py generate   - Claude пишет тексты, Pillow рисует картинки в public/
   python bot.py publish    - публикует то, что описано в public/manifest.json
 """
-import os, sys, json, time, datetime, textwrap, requests
+import os, sys, io, re, json, time, datetime, textwrap, html as htmllib, requests
+from urllib.parse import urljoin
 from PIL import Image, ImageDraw, ImageFont
 
 GRAPH = "https://graph.facebook.com/v26.0"
@@ -156,6 +157,191 @@ def render(path, title, lines, size, footer="256bit.by"):
     img.save(path, "JPEG", quality=92)
 
 
+
+# ---------- Сторис со сборкой с сайта (по одной ссылке на день недели) ----------
+BUILDS = {
+    0: "https://256bit.by/catalog/kompyutery/igrovye_kompyutery/kompyuter_256bit_amd_ryzen_5_5600x_16gb_ssd_480gb_rtx_5060_aktsiya/",
+    1: "https://256bit.by/catalog/kompyutery/igrovye_kompyutery/kompyuter_256bit_intel_core_i5_12400f_16gb_ssd_480gb_rtx_3050/",
+    2: "https://256bit.by/catalog/kompyutery/igrovye_kompyutery/kompyuter_256bit_amd_ryzen_5_7500f_16gb_ddr5_ssd_480gb_rtx_5060/",
+    3: "https://256bit.by/catalog/kompyutery/igrovye_kompyutery/kompyuter_256bit_intel_core_i5_12400f_16gb_ssd_480gb_rtx_5060_aktsiya/",
+    4: "https://256bit.by/catalog/kompyutery/igrovye_kompyutery/kompyuter_256bit_intel_core_i5_13400f_16gb_ssd_480gb_rtx_5070/",
+    5: "https://256bit.by/catalog/kompyutery/igrovye_kompyutery/kompyuter_256bit_amd_ryzen_5_7500f_326gb_ddr5_ssd_480gb_rtx_5070/",
+    6: "https://256bit.by/catalog/kompyutery/igrovye_kompyutery/kompyuter_256bit_amd_ryzen_5_5500_16gb_ssd_480gb_rtx_5050/",
+}
+UA = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+    "Accept-Language": "ru-RU,ru;q=0.9",
+}
+
+
+def _walk(o):
+    if isinstance(o, dict):
+        yield o
+        for v in o.values():
+            yield from _walk(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from _walk(v)
+
+
+def _meta(page, key):
+    k = re.escape(key)
+    for pat in (r'<meta[^>]+(?:property|name|itemprop)=["\']%s["\'][^>]*content=["\']([^"\']*)["\']' % k,
+                r'<meta[^>]+content=["\']([^"\']*)["\'][^>]*(?:property|name|itemprop)=["\']%s["\']' % k):
+        m = re.search(pat, page, re.I)
+        if m:
+            return htmllib.unescape(m.group(1)).strip()
+    return None
+
+
+def _pretty_cpu(s):
+    out = []
+    for t in s.split():
+        tl = t.lower()
+        if tl == "amd":
+            out.append("AMD")
+        elif tl in ("ryzen", "intel", "core"):
+            out.append(tl.capitalize())
+        elif re.match(r"i\d", tl):
+            out.append("i" + tl[1:].upper())
+        else:
+            out.append(t.upper())
+    return " ".join(out)
+
+
+def parse_specs(text):
+    """Достаёт ключевые комплектующие из названия. Ничего не выдумывает: нет в тексте, значит нет строки."""
+    text = text.replace("_", " ").replace("/", " ")
+    spec = {}
+    m = re.search(r"(AMD\s+Ryzen\s+\d\s+\w+|Intel\s+Core\s+i\d[-\s]?\w+)", text, re.I)
+    if m:
+        spec["Процессор"] = _pretty_cpu(m.group(1))
+    for m in re.finditer(r"(\d{1,3})\s*GB(?:\s*(DDR\d))?", text, re.I):
+        if text[max(0, m.start() - 4):m.start()].upper().startswith("SSD"):
+            continue
+        ddr = m.group(2) or (re.search(r"DDR\d", text, re.I) or [None])[0]
+        spec["Память"] = f"{m.group(1)} ГБ" + (f" {ddr.upper()}" if ddr else "")
+        break
+    m = re.search(r"SSD\s*(\d+)\s*(GB|TB)", text, re.I)
+    if m:
+        spec["SSD"] = f"{m.group(1)} " + ("ГБ" if m.group(2).upper() == "GB" else "ТБ")
+    m = re.search(r"\b(RTX|GTX|RX|Arc)\s*(\d{3,4})((?:\s*(?:Ti|Super|XT))*)", text, re.I)
+    if m:
+        fam = m.group(1).upper() if m.group(1).lower() != "arc" else "Arc"
+        brand = {"RTX": "NVIDIA GeForce", "GTX": "NVIDIA GeForce", "RX": "AMD Radeon", "Arc": "Intel"}[fam]
+        tail = " ".join(w.capitalize() if w.lower() != "xt" else "XT" for w in m.group(3).split())
+        spec["Видеокарта"] = f"{brand} {fam} {m.group(2)}" + (f" {tail}" if tail else "")
+    return spec
+
+
+def fetch_build(url):
+    r = requests.get(url, headers=UA, timeout=30)
+    r.raise_for_status()
+    page = r.text
+    name = price = image = currency = None
+    for block in re.findall(r"<script[^>]+application/ld\+json[^>]*>(.*?)</script>", page, re.S | re.I):
+        try:
+            data = json.loads(block)
+        except ValueError:
+            continue
+        for node in _walk(data):
+            t = node.get("@type")
+            if "Product" in (t if isinstance(t, list) else [t]):
+                name = name or node.get("name")
+                img = node.get("image")
+                img = img[0] if isinstance(img, list) and img else img
+                image = image or (img.get("url") if isinstance(img, dict) else img)
+                offers = node.get("offers")
+                offers = offers[0] if isinstance(offers, list) and offers else offers
+                if isinstance(offers, dict):
+                    price = price or offers.get("price") or offers.get("lowPrice")
+                    currency = currency or offers.get("priceCurrency")
+    if not name:
+        m = re.search(r"<h1[^>]*>(.*?)</h1>", page, re.S | re.I)
+        name = htmllib.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip() if m else _meta(page, "og:title")
+    price = price or _meta(page, "price") or _meta(page, "product:price:amount") or _meta(page, "og:price:amount")
+    image = image or _meta(page, "og:image")
+    try:
+        price = float(str(price).replace(" ", "").replace("\xa0", "").replace(",", "."))
+    except (TypeError, ValueError):
+        price = None
+    slug = url.rstrip("/").rsplit("/", 1)[-1]
+    specs = parse_specs(name or "")
+    for k, v in parse_specs(slug).items():     # чего нет в названии, берём из адреса страницы
+        specs.setdefault(k, v)
+    photo = None
+    if image:
+        try:
+            pr = requests.get(urljoin(url, image), headers=UA, timeout=30)
+            pr.raise_for_status()
+            photo = Image.open(io.BytesIO(pr.content)).convert("RGB")
+        except Exception as e:
+            print("Фото не загрузилось:", e)
+    info = {"name": name, "price": price, "currency": currency, "specs": specs, "photo": photo}
+    print("Сборка:", {k: v for k, v in info.items() if k != "photo"}, "| фото:", photo is not None)
+    return info
+
+
+def render_build(path, b):
+    w, h = 1080, 1920
+    margin, top = 80, 250
+    img = Image.new("RGB", (w, h), "white")
+    d = ImageDraw.Draw(img)
+    for y in range(h):
+        k = y / h
+        d.line([(0, y), (w, y)], fill=(255, int(255 - 22 * k), int(255 - 70 * k)))
+    d.ellipse([w - 330, -230, w + 230, 330], fill=(255, 226, 170))
+
+    y = top
+    logo = get_logo(80)
+    if logo is not None:
+        lum = sum(logo.convert("L").getdata()) / (logo.width * logo.height)
+        plate = (30, 30, 36) if lum > 170 else (255, 255, 255)
+        d.rounded_rectangle([margin - 16, y - 16, margin + logo.width + 16, y + logo.height + 16], radius=20, fill=plate)
+        img.paste(logo, (margin, y), logo)
+    else:
+        d.text((margin, y), "256bit.by", font=font(64), fill=ORANGE)
+    y += 130
+    d.text((margin, y), "Игровой компьютер", font=font(70), fill=DARK)
+    y += 100
+
+    if b["photo"] is not None:                      # карточка с фото
+        card_w, card_h = w - 2 * margin, 430
+        d.rounded_rectangle([margin, y, margin + card_w, y + card_h], radius=36, fill="white")
+        ph = b["photo"].copy()
+        ph.thumbnail((card_w - 40, card_h - 40))
+        img.paste(ph, (margin + (card_w - ph.width) // 2, y + (card_h - ph.height) // 2))
+        y += card_h + 40
+
+    f_l, f_v = font(30), font(42)
+    if b["specs"]:
+        for label, value in b["specs"].items():
+            d.text((margin, y + 8), label.upper(), font=f_l, fill=ORANGE)
+            d.text((margin + 270, y), value, font=f_v, fill=DARK)
+            y += 68
+    elif b["name"]:
+        for row in wrap_px(d, b["name"], f_v, w - 2 * margin):
+            d.text((margin, y), row, font=f_v, fill=DARK)
+            y += 62
+    y += 20
+
+    if b["price"]:                                  # цена только если нашли на странице
+        p = b["price"]
+        txt = (f"{p:,.0f}" if p == int(p) else f"{p:,.2f}").replace(",", " ") + " руб."
+        f_p = font(76)
+        pw = d.textlength(txt, font=f_p)
+        d.rounded_rectangle([margin, y, margin + pw + 80, y + 120], radius=30, fill=ORANGE)
+        d.text((margin + 40, y + 20), txt, font=f_p, fill="white")
+        d.text((margin, y + 140), "Актуальную цену смотрите на сайте", font=font(32), fill=TEXT)
+
+    band_top = h - 260 - 150
+    d.rectangle([0, band_top, w, h], fill=ORANGE)
+    d.text((margin, band_top + 38), "256bit.by", font=font(60), fill="white")
+    pw = d.textlength(PHONE, font=font(40))
+    d.text((w - margin - pw, band_top + 52), PHONE, font=font(40), fill="white")
+    img.save(path, "JPEG", quality=92)
+
+
 def generate():
     os.makedirs(OUT, exist_ok=True)
     today = datetime.date.today()
@@ -188,6 +374,14 @@ def generate():
         pts = pts + ["Ответьте нам в директ 👇"]
     render(f"{OUT}/{tag}-s.jpg", c["title"], pts, (1080, 1920))
     items.append({"type": "story", "files": [f"{tag}-s.jpg"], "caption": ""})
+
+    url = BUILDS.get(today.weekday())      # дополнительная сторис со сборкой
+    if url:
+        try:
+            render_build(f"{OUT}/{tag}-b.jpg", fetch_build(url))
+            items.append({"type": "story", "files": [f"{tag}-b.jpg"], "caption": ""})
+        except Exception as e:
+            print("Сторис со сборкой пропущена:", e)
 
     with open(f"{OUT}/manifest.json", "w", encoding="utf-8") as f:
         json.dump({"date": tag, "items": items}, f, ensure_ascii=False, indent=2)
