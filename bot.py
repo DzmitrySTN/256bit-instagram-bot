@@ -8,7 +8,7 @@ v1: Stories каждый день + фото/карусели по плану. R
 """
 import os, sys, io, re, json, time, datetime, textwrap, html as htmllib, requests
 from urllib.parse import urljoin
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
 
 GRAPH = "https://graph.facebook.com/v26.0"
 IG_ID = os.environ.get("IG_USER_ID", "")
@@ -212,6 +212,7 @@ def _pretty_cpu(s):
 def parse_specs(text):
     """Достаёт ключевые комплектующие из названия. Ничего не выдумывает: нет в тексте, значит нет строки."""
     text = text.replace("_", " ").replace("/", " ")
+    text = re.sub(r"\b326\s*GB", "32GB", text, flags=re.I)   # опечатка на сайте
     spec = {}
     m = re.search(r"(AMD\s+Ryzen\s+\d\s+\w+|Intel\s+Core\s+i\d[-\s]?\w+)", text, re.I)
     if m:
@@ -219,6 +220,8 @@ def parse_specs(text):
     for m in re.finditer(r"(\d{1,3})\s*GB(?:\s*(DDR\d))?", text, re.I):
         if text[max(0, m.start() - 4):m.start()].upper().startswith("SSD"):
             continue
+        if int(m.group(1)) not in (4, 8, 12, 16, 24, 32, 48, 64, 96, 128):
+            continue                      # похоже на опечатку, не показываем
         ddr = m.group(2) or (re.search(r"DDR\d", text, re.I) or [None])[0]
         spec["Память"] = f"{m.group(1)} ГБ" + (f" {ddr.upper()}" if ddr else "")
         break
@@ -270,16 +273,53 @@ def fetch_build(url):
     for k, v in parse_specs(slug).items():     # чего нет в названии, берём из адреса страницы
         specs.setdefault(k, v)
     photo = None
-    if image:
+    cands = [image] if image else []
+    for u in re.findall(r"[\"'(]([^\"'()\s]*/upload/[^\"'()\s]+\.(?:jpe?g|png|webp))", page, re.I):
+        if "iblock" in u and u not in cands:
+            cands.append(u)
+    best = 0
+    for u in cands[:12]:
         try:
-            pr = requests.get(urljoin(url, image), headers=UA, timeout=30)
+            pr = requests.get(urljoin(url, u), headers=UA, timeout=30)
             pr.raise_for_status()
-            photo = Image.open(io.BytesIO(pr.content)).convert("RGB")
+            im = Image.open(io.BytesIO(pr.content))
+            im.load()
         except Exception as e:
-            print("Фото не загрузилось:", e)
+            print("Фото пропущено:", u, e)
+            continue
+        if im.width * im.height > best:
+            best, photo = im.width * im.height, im
+        if best >= 800 * 800:
+            break
+    if photo is not None:
+        print("Выбрано фото", photo.size)
     info = {"name": name, "price": price, "currency": currency, "specs": specs, "photo": photo}
     print("Сборка:", {k: v for k, v in info.items() if k != "photo"}, "| фото:", photo is not None)
     return info
+
+
+def photo_card(ph, w, h, radius=36):
+    """Карточка с фото: размытый фон из самого фото и чёткое фото по центру."""
+    ph = ph.convert("RGBA")
+    if ph.getchannel("A").getextrema()[0] < 250:          # прозрачный фон: кладём на белое
+        ph = Image.alpha_composite(Image.new("RGBA", ph.size, (255, 255, 255, 255)), ph)
+    ph = ph.convert("RGB")
+    bg = ImageOps.fit(ph, (w, h), Image.LANCZOS).filter(ImageFilter.GaussianBlur(28))
+    if sum(bg.convert("L").getdata()) / (w * h) < 128:
+        bg = Image.blend(bg, Image.new("RGB", (w, h), (0, 0, 0)), 0.25)
+    fg = ImageOps.contain(ph, (w - 40, h - 30), Image.LANCZOS)   # увеличивает маленькое фото
+    bg.paste(fg, ((w - fg.width) // 2, (h - fg.height) // 2))
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=255)
+    return bg, mask
+
+
+def local_photo(day):
+    """Своё фото из репозитория: photos/<день 0-6>.jpg, иначе photos/pc.jpg."""
+    for p in (f"photos/{day}.jpg", "photos/pc.jpg"):
+        if os.path.exists(p):
+            return Image.open(p)
+    return None
 
 
 def render_build(path, b):
@@ -301,38 +341,36 @@ def render_build(path, b):
         img.paste(logo, (margin, y), logo)
     else:
         d.text((margin, y), "256bit.by", font=font(64), fill=ORANGE)
-    y += 130
-    d.text((margin, y), "Игровой компьютер", font=font(70), fill=DARK)
-    y += 100
+    y += 110
+    d.text((margin, y), "Игровой компьютер", font=font(62), fill=DARK)
+    y += 85
 
     if b["photo"] is not None:                      # карточка с фото
-        card_w, card_h = w - 2 * margin, 430
-        d.rounded_rectangle([margin, y, margin + card_w, y + card_h], radius=36, fill="white")
-        ph = b["photo"].copy()
-        ph.thumbnail((card_w - 40, card_h - 40))
-        img.paste(ph, (margin + (card_w - ph.width) // 2, y + (card_h - ph.height) // 2))
-        y += card_h + 40
+        card_w, card_h = w - 2 * margin, 560
+        card, mask = photo_card(b["photo"], card_w, card_h)
+        img.paste(card, (margin, y), mask)
+        y += card_h + 30
 
-    f_l, f_v = font(30), font(42)
+    f_l, f_v = font(28), font(40)
     if b["specs"]:
         for label, value in b["specs"].items():
             d.text((margin, y + 8), label.upper(), font=f_l, fill=ORANGE)
             d.text((margin + 270, y), value, font=f_v, fill=DARK)
-            y += 68
+            y += 62
     elif b["name"]:
         for row in wrap_px(d, b["name"], f_v, w - 2 * margin):
             d.text((margin, y), row, font=f_v, fill=DARK)
             y += 62
-    y += 20
+    y += 15
 
     if b["price"]:                                  # цена только если нашли на странице
         p = b["price"]
         txt = (f"{p:,.0f}" if p == int(p) else f"{p:,.2f}").replace(",", " ") + " руб."
-        f_p = font(76)
+        f_p = font(70)
         pw = d.textlength(txt, font=f_p)
-        d.rounded_rectangle([margin, y, margin + pw + 80, y + 120], radius=30, fill=ORANGE)
-        d.text((margin + 40, y + 20), txt, font=f_p, fill="white")
-        d.text((margin, y + 140), "Актуальную цену смотрите на сайте", font=font(32), fill=TEXT)
+        d.rounded_rectangle([margin, y, margin + pw + 80, y + 108], radius=30, fill=ORANGE)
+        d.text((margin + 40, y + 16), txt, font=f_p, fill="white")
+        d.text((margin, y + 124), "Актуальную цену смотрите на сайте", font=font(32), fill=TEXT)
 
     band_top = h - 260 - 150
     d.rectangle([0, band_top, w, h], fill=ORANGE)
@@ -378,7 +416,11 @@ def generate():
     url = BUILDS.get(today.weekday())      # дополнительная сторис со сборкой
     if url:
         try:
-            render_build(f"{OUT}/{tag}-b.jpg", fetch_build(url))
+            b = fetch_build(url)
+            lp = local_photo(today.weekday())
+            if lp is not None:
+                b["photo"] = lp                 # своё фото вместо маленьких с сайта
+            render_build(f"{OUT}/{tag}-b.jpg", b)
             items.append({"type": "story", "files": [f"{tag}-b.jpg"], "caption": ""})
         except Exception as e:
             print("Сторис со сборкой пропущена:", e)
