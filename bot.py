@@ -60,24 +60,99 @@ def font(size):
         return ImageFont.load_default(size)
 
 
+ORANGE = (253, 156, 18)      # фирменный цвет сайта #fd9c12
+DARK = (27, 27, 31)
+TEXT = (58, 58, 64)
+PHONE = "+375 29 26-777-26"
+LOGO_URL = "https://256bit.by/upload/CMax/b58/ygekkrdkoqwz1c3tz7bgquiypvcz030j.png"
+
+
+def get_logo(max_h=110):
+    """Скачивает логотип с сайта. Если не вышло, вернёт None (будет текст)."""
+    try:
+        import io
+        r = requests.get(LOGO_URL, timeout=20)
+        r.raise_for_status()
+        logo = Image.open(io.BytesIO(r.content)).convert("RGBA")
+        k = max_h / logo.height
+        return logo.resize((int(logo.width * k), max_h))
+    except Exception as e:
+        print("Логотип не загрузился, использую текст:", e)
+        return None
+
+
+def wrap_px(d, text, fnt, max_w):
+    """Перенос строк по ширине в пикселях, а не по числу символов."""
+    rows, cur = [], ""
+    for word in text.split():
+        test = (cur + " " + word).strip()
+        if d.textlength(test, font=fnt) <= max_w:
+            cur = test
+        else:
+            if cur:
+                rows.append(cur)
+            cur = word
+    if cur:
+        rows.append(cur)
+    return rows
+
+
 def render(path, title, lines, size, footer="256bit.by"):
     w, h = size
-    img = Image.new("RGB", size)
+    story = h > 1500
+    top = 250 if story else 90          # зоны, закрытые интерфейсом сторис
+    bottom_margin = 260 if story else 0
+    margin = 80
+    max_w = w - 2 * margin
+
+    img = Image.new("RGB", size, "white")
     d = ImageDraw.Draw(img)
-    for y in range(h):  # простой градиент
+    for y in range(h):                   # мягкий светло-оранжевый градиент
         k = y / h
-        d.line([(0, y), (w, y)], fill=(int(15 + 25 * k), int(20 + 10 * k), int(45 + 60 * k)))
-    y = int(h * 0.15)
-    for row in textwrap.wrap(title, 18):
-        d.text((80, y), row, font=font(84), fill="white")
-        y += 105
-    y += 50
+        d.line([(0, y), (w, y)], fill=(255, int(255 - 22 * k), int(255 - 70 * k)))
+    d.ellipse([w - 330, -230, w + 230, 330], fill=(255, 226, 170))   # декор
+
+    # логотип (или текст, если не загрузился)
+    logo = get_logo()
+    y = top
+    if logo is not None:
+        lum = sum(logo.convert("L").getdata()) / (logo.width * logo.height)
+        pad = 18
+        plate = (30, 30, 36) if lum > 170 else (255, 255, 255)
+        d.rounded_rectangle([margin - pad, y - pad, margin + logo.width + pad, y + logo.height + pad],
+                            radius=22, fill=plate)
+        img.paste(logo, (margin, y), logo)
+        y += logo.height + 70
+    else:
+        d.text((margin, y), "256bit.by", font=font(72), fill=ORANGE)
+        y += 150
+
+    # заголовок
+    if not lines:
+        y = max(y, int(h * 0.33))
+    f_title = font(78)
+    for row in wrap_px(d, title, f_title, max_w):
+        d.text((margin, y), row, font=f_title, fill=DARK)
+        y += 98
+    d.rounded_rectangle([margin, y + 10, margin + 170, y + 22], radius=6, fill=ORANGE)
+    y += 70
+
+    # пункты
+    f_txt = font(46)
     for line in lines:
-        for i, row in enumerate(textwrap.wrap("• " + line if line else "", 30)):
-            d.text((80, y), row if i == 0 else "  " + row.lstrip(), font=font(50), fill=(200, 215, 255))
-            y += 68
-        y += 22
-    d.text((80, h - 160), footer, font=font(60), fill=(120, 200, 255))
+        rows = wrap_px(d, line, f_txt, max_w - 60)
+        d.ellipse([margin, y + 14, margin + 24, y + 38], fill=ORANGE)
+        for row in rows:
+            d.text((margin + 55, y), row, font=f_txt, fill=TEXT)
+            y += 66
+        y += 30
+
+    # оранжевая плашка внизу
+    band_top = h - bottom_margin - 150
+    d.rectangle([0, band_top, w, h], fill=ORANGE)
+    d.text((margin, band_top + 38), footer, font=font(60), fill="white")
+    pw = d.textlength(PHONE, font=font(40))
+    d.text((w - margin - pw, band_top + 52), PHONE, font=font(40), fill="white")
     img.save(path, "JPEG", quality=92)
 
 
