@@ -47,10 +47,10 @@ def ask_claude(topic, kind):
         "carousel": '{"title": "заголовок обложки", "slides": [{"title": "...", "text": "до 20 слов"}], "caption": "подпись с 5 хэштегами"}  (5 слайдов)',
     }[kind]
     msg = client.messages.create(
-        model=MODEL, max_tokens=1200, system=SYSTEM,
+        model=MODEL, max_tokens=3000, system=SYSTEM,
         messages=[{"role": "user", "content": f"Тема: {topic}\nФормат JSON: {schema}"}],
     )
-    text = msg.content[0].text
+    text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")   # пропускаем блоки размышлений
     return json.loads(text[text.index("{"): text.rindex("}") + 1])
 
 
