@@ -16,6 +16,7 @@ IG_TOKEN = os.environ.get("IG_TOKEN", "")
 BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")  # где лежит папка public/
 OUT = "public"
 MODEL = "claude-haiku-5-5"
+FEED_POSTS = False   # False: только сторис. True: ещё посты и карусели в ленту
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 # 0 = понедельник. (тип, тема)
@@ -98,7 +99,7 @@ def wrap_px(d, text, fnt, max_w):
     return rows
 
 
-def render(path, title, lines, size, footer="256bit.by"):
+def render(path, title, lines, size, footer="256bit.by", kicker=None):
     w, h = size
     story = h > 1500
     top = 250 if story else 90          # зоны, закрытые интерфейсом сторис
@@ -128,6 +129,9 @@ def render(path, title, lines, size, footer="256bit.by"):
         d.text((margin, y), "256bit.by", font=font(72), fill=ORANGE)
         y += 150
 
+    if kicker:
+        d.text((margin, y), kicker, font=font(40), fill=ORANGE)
+        y += 75
     # заголовок
     if not lines:
         y = max(y, int(h * 0.33))
@@ -151,8 +155,11 @@ def render(path, title, lines, size, footer="256bit.by"):
     # оранжевая плашка внизу
     band_top = h - bottom_margin - 150
     d.rectangle([0, band_top, w, h], fill=ORANGE)
-    d.text((margin, band_top + 38), footer, font=font(60), fill="white")
     pw = d.textlength(PHONE, font=font(40))
+    fs = 60
+    while fs > 28 and d.textlength(footer, font=font(fs)) > w - 2 * margin - pw - 30:
+        fs -= 2                                  # длинное название источника уменьшаем
+    d.text((margin, band_top + 38 + (60 - fs) // 2), footer, font=font(fs), fill="white")
     d.text((w - margin - pw, band_top + 52), PHONE, font=font(40), fill="white")
     img.save(path, "JPEG", quality=92)
 
@@ -222,7 +229,7 @@ def parse_specs(text):
             continue
         if int(m.group(1)) not in (4, 8, 12, 16, 24, 32, 48, 64, 96, 128):
             continue                      # похоже на опечатку, не показываем
-        ddr = m.group(2) or (re.search(r"DDR\d", text, re.I) or [None])[0]
+        ddr = m.group(2) or (re.search(r"(?<![A-Za-z])DDR\d", text, re.I) or [None])[0]
         spec["Память"] = f"{m.group(1)} ГБ" + (f" {ddr.upper()}" if ddr else "")
         break
     m = re.search(r"SSD\s*(\d+)\s*(GB|TB)", text, re.I)
@@ -342,7 +349,11 @@ def render_build(path, b):
     else:
         d.text((margin, y), "256bit.by", font=font(64), fill=ORANGE)
     y += 110
-    d.text((margin, y), "Игровой компьютер", font=font(62), fill=DARK)
+    ttl = b.get("title", "Игровой компьютер")
+    fs = 62
+    while fs > 36 and d.textlength(ttl, font=font(fs)) > w - 2 * margin:
+        fs -= 2                                  # длинный заголовок уменьшаем, чтобы влез
+    d.text((margin, y), ttl, font=font(fs), fill=DARK)
     y += 85
 
     if b["photo"] is not None:                      # карточка с фото
@@ -358,7 +369,7 @@ def render_build(path, b):
             d.text((margin + 270, y), value, font=f_v, fill=DARK)
             y += 62
     elif b["name"]:
-        for row in wrap_px(d, b["name"], f_v, w - 2 * margin):
+        for row in wrap_px(d, b["name"], f_v, w - 2 * margin)[:4]:
             d.text((margin, y), row, font=f_v, fill=DARK)
             y += 62
     y += 15
@@ -380,6 +391,64 @@ def render_build(path, b):
     img.save(path, "JPEG", quality=92)
 
 
+# ---------- Акционные товары: бот сам ищет их в акционных разделах сайта ----------
+SITE = "https://256bit.by"
+PROMO_SOURCES = [
+    SITE + "/catalog/chyernaya_pyatnitsa/",
+    SITE + "/catalog/komplektuyushchie_dlya_kompyutera/filter/hit-is-stock/apply/",
+    SITE + "/catalog/noutbuki/filter/hit-is-stock/apply/",
+]
+PROMO_DAYS = {0: "Цена недели", 4: "Специальное предложение"}   # 0 = понедельник, 4 = пятница
+
+
+def find_promo_products():
+    """Собирает ссылки на товары из акционных разделов. Что нашлось, пишет в лог."""
+    found = []
+    for src in PROMO_SOURCES:
+        try:
+            r = requests.get(src, headers=UA, timeout=30)
+            r.raise_for_status()
+        except Exception as e:
+            print("Акционный раздел недоступен:", src, e)
+            continue
+        n = 0
+        for href in re.findall(r"href=[\"'](/catalog/[^\"'#?]+/)[\"']", r.text):
+            parts = href.strip("/").split("/")
+            slug = parts[-1]
+            if "filter" in parts or len(parts) < 3 or len(slug) < 25 or not re.search(r"\d", slug):
+                continue                      # похоже на раздел, а не на товар
+            u = SITE + href
+            if u not in found:
+                found.append(u)
+                n += 1
+        print(f"Раздел {src}: найдено товаров {n}")
+    for u in found[:12]:
+        print("  акционный товар:", u)
+    return found
+
+
+def promo_story(today, tag):
+    """Сторис с акционным товаром (понедельник и пятница). Нет товара: вернёт None."""
+    title = PROMO_DAYS.get(today.weekday())
+    if not title:
+        return None
+    try:
+        pool = find_promo_products()
+        if not pool:
+            print("Акционных товаров не нашли, будет обычная сторис")
+            return None
+        week = today.isocalendar()[1]
+        idx = (week * 2 + (1 if today.weekday() == 4 else 0)) % len(pool)   # каждую неделю другой товар
+        b = fetch_build(pool[idx])
+        b["title"] = title
+        b["specs"] = {}                      # у не-ПК товаров показываем название целиком
+        render_build(f"{OUT}/{tag}-a.jpg", b)
+        return {"type": "story", "files": [f"{tag}-a.jpg"], "caption": ""}
+    except Exception as e:
+        print("Сторис с акцией пропущена:", e)
+        return None
+
+
 def generate():
     os.makedirs(OUT, exist_ok=True)
     today = datetime.date.today()
@@ -390,6 +459,8 @@ def generate():
     kind, topic = plan["main"]
     if kind == "reels":
         print("Reels пока не автоматизируются, пропускаю:", topic)
+    elif not FEED_POSTS:
+        print("Публикации в ленту отключены (FEED_POSTS = False), пропускаю:", topic)
     else:
         c = ask_claude(topic, kind)
         size = (1080, 1350)
@@ -405,13 +476,17 @@ def generate():
             files.append(f"{tag}-p.jpg")
         items.append({"type": kind, "files": files, "caption": c.get("caption", "")})
 
-    kind, topic = plan["extra"]
-    c = ask_claude(topic, kind)
-    pts = c.get("points", [])
-    if kind in ("poll", "question"):  # стикеры опросов через API недоступны
-        pts = pts + ["Ответьте нам в директ 👇"]
-    render(f"{OUT}/{tag}-s.jpg", c["title"], pts, (1080, 1920))
-    items.append({"type": "story", "files": [f"{tag}-s.jpg"], "caption": ""})
+    promo = promo_story(today, tag)
+    if promo:
+        items.append(promo)
+    else:
+        kind, topic = plan["extra"]
+        c = ask_claude(topic, kind)
+        pts = c.get("points", [])
+        if kind in ("poll", "question"):  # стикеры опросов через API недоступны
+            pts = pts + ["Ответьте нам в директ 👇"]
+        render(f"{OUT}/{tag}-s.jpg", c["title"], pts, (1080, 1920))
+        items.append({"type": "story", "files": [f"{tag}-s.jpg"], "caption": ""})
 
     url = BUILDS.get(today.weekday())      # дополнительная сторис со сборкой
     if url:
@@ -428,6 +503,166 @@ def generate():
     with open(f"{OUT}/manifest.json", "w", encoding="utf-8") as f:
         json.dump({"date": tag, "items": items}, f, ensure_ascii=False, indent=2)
     print("Готово:", [i["files"] for i in items])
+
+
+# ---------- Игровые новости: ищем громкую новость и публикуем сторис (не больше одной в день) ----------
+NEWS_FEEDS = {
+    "PC Gamer": "https://www.pcgamer.com/rss/",
+    "IGN": "https://feeds.ign.com/ign/games-all",
+    "GameSpot": "https://www.gamespot.com/feeds/mashup/",
+    "Eurogamer": "https://www.eurogamer.net/feed",
+    "Rock Paper Shotgun": "https://www.rockpapershotgun.com/feed",
+    "Kotaku": "https://kotaku.com/rss",
+    "StopGame": "https://stopgame.ru/rss/rss_news.xml",
+}
+NEWS_MODEL = "claude-sonnet-5-5"   # для выбора новости берём модель посильнее
+NEWS_MAX_AGE_HOURS = 30            # берём только свежее
+NEWS_MIN_HYPE = 7                  # публикуем, только если громкость 7 из 10 и выше
+NEWS_PER_DAY = 1
+
+
+def _local(tag):
+    return tag.split("}")[-1]
+
+
+def _child(el, name):
+    for ch in el:
+        if _local(ch.tag) == name:
+            return ch
+    return None
+
+
+def _parse_date(s):
+    from email.utils import parsedate_to_datetime
+    s = (s or "").strip()
+    for fn in (parsedate_to_datetime, lambda x: datetime.datetime.fromisoformat(x.replace("Z", "+00:00"))):
+        try:
+            d = fn(s)
+            return d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)
+        except Exception:
+            continue
+    return None
+
+
+def parse_feed(xml_bytes, source):
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(xml_bytes)
+    out = []
+    for el in root.iter():
+        if _local(el.tag) not in ("item", "entry"):
+            continue
+        t = _child(el, "title")
+        title = htmllib.unescape((t.text or "").strip()) if t is not None else ""
+        l = _child(el, "link")
+        link = ((l.get("href") or l.text or "").strip()) if l is not None else ""
+        d = None
+        for name in ("pubDate", "published", "updated"):
+            c = _child(el, name)
+            if c is not None and c.text:
+                d = _parse_date(c.text)
+                break
+        sm = None
+        for name in ("description", "summary", "content"):
+            c = _child(el, name)
+            if c is not None and c.text:
+                sm = c.text
+                break
+        snippet = htmllib.unescape(re.sub(r"<[^>]+>", " ", sm or ""))
+        snippet = re.sub(r"\s+", " ", snippet).strip()[:300]
+        if title and link and d:
+            out.append({"source": source, "title": title, "link": link, "date": d, "snippet": snippet})
+    return out
+
+
+def collect_news():
+    now = datetime.datetime.now(datetime.timezone.utc)
+    items = []
+    for source, url in NEWS_FEEDS.items():
+        try:
+            r = requests.get(url, headers=UA, timeout=30)
+            r.raise_for_status()
+            got = parse_feed(r.content, source)
+        except Exception as e:
+            print(f"Лента {source} недоступна:", e)
+            continue
+        fresh = [i for i in got if 0 <= (now - i["date"]).total_seconds() / 3600 <= NEWS_MAX_AGE_HOURS]
+        print(f"Лента {source}: всего {len(got)}, свежих {len(fresh)}")
+        items += fresh
+    items.sort(key=lambda i: i["date"], reverse=True)
+    return items[:60]
+
+
+def ask_news(items):
+    """Просит Claude выбрать самую громкую новость. Возвращает dict или None."""
+    import anthropic
+    now = datetime.datetime.now(datetime.timezone.utc)
+    lines = []
+    for n, i in enumerate(items):
+        hrs = int((now - i["date"]).total_seconds() // 3600)
+        lines.append(f"[{n}] ({i['source']}, {hrs} ч назад) {i['title']} | {i['snippet']}")
+    system = (
+        "Ты редактор игрового раздела магазина компьютерной техники 256bit.by (Беларусь). "
+        "Из списка свежих новостей выбери ОДНУ самую громкую для игроков на ПК: крупные релизы и анонсы, "
+        "громкие события, новости про видеокарты и игровое железо. Игнорируй слухи без подтверждения, "
+        "мелкие патчи, скидки, ставки и политику. Если ничего достаточно громкого нет, верни index null. "
+        "Пиши по-русски, только факты из заголовка и описания, ничего не добавляй от себя и не копируй текст дословно. "
+        'Верни ТОЛЬКО JSON: {"index": число или null, "hype": число от 1 до 10, '
+        '"title": "заголовок до 12 слов", "points": ["до 3 коротких пунктов"]}'
+    )
+    client = anthropic.Anthropic()
+    msg = client.messages.create(model=NEWS_MODEL, max_tokens=3000, system=system,
+                                 messages=[{"role": "user", "content": "\n".join(lines)}])
+    text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
+    data = json.loads(text[text.index("{"): text.rindex("}") + 1])
+    idx = data.get("index")
+    if idx is None or not isinstance(idx, int) or not 0 <= idx < len(items):
+        return None
+    if float(data.get("hype", 0)) < NEWS_MIN_HYPE:
+        print("Лучшая новость недостаточно громкая:", data.get("hype"))
+        return None
+    item = items[idx]
+    return {"item": item, "title": str(data["title"]), "points": [str(p) for p in data.get("points", [])][:3]}
+
+
+def news():
+    os.makedirs(OUT, exist_ok=True)
+    mpath, spath = f"{OUT}/news_manifest.json", f"{OUT}/news_state.json"
+    if os.path.exists(mpath):
+        os.remove(mpath)                       # чтобы не публиковать вчерашнее повторно
+    today = datetime.date.today().isoformat()
+    state = {"date": "", "count": 0, "posted": []}
+    if os.path.exists(spath):
+        with open(spath, encoding="utf-8") as f:
+            state = json.load(f)
+    if state.get("date") != today:
+        state["count"] = 0
+    if state["count"] >= NEWS_PER_DAY:
+        print("Новость за сегодня уже опубликована")
+        return
+    items = [i for i in collect_news() if i["link"] not in state.get("posted", [])]
+    if not items:
+        print("Свежих новостей нет")
+        return
+    pick = ask_news(items)
+    if not pick:
+        print("Подходящей громкой новости пока нет")
+        return
+    name = f"news-{today}.jpg"
+    render(f"{OUT}/{name}", pick["title"], pick["points"], (1080, 1920),
+           footer="Источник: " + pick["item"]["source"], kicker="ИГРОВЫЕ НОВОСТИ")
+    with open(mpath, "w", encoding="utf-8") as f:
+        json.dump({"date": today, "items": [{"type": "story", "files": [name], "caption": ""}]}, f, ensure_ascii=False, indent=2)
+    state = {"date": today, "count": state["count"] + 1, "posted": (state.get("posted", []) + [pick["item"]["link"]])[-100:]}
+    with open(spath, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+    print("Новость выбрана:", pick["item"]["source"], "|", pick["item"]["title"])
+
+
+def publish_news():
+    if not os.path.exists(f"{OUT}/news_manifest.json"):
+        print("Новости для публикации нет")
+        return
+    publish("news_manifest.json")
 
 
 def api(method, path, **params):
@@ -455,13 +690,13 @@ def publish_container(container_id):
     return api("POST", f"{IG_ID}/media_publish", creation_id=container_id)
 
 
-def publish():
+def publish(manifest="manifest.json"):
     global IG_ID
     if not IG_ID:                       # номер аккаунта берём по токену
         acc = api("GET", "me/assigned_instagram_accounts")
         IG_ID = acc["data"][0]["id"]
         print("Instagram-аккаунт найден:", IG_ID)
-    with open(f"{OUT}/manifest.json", encoding="utf-8") as f:
+    with open(f"{OUT}/{manifest}", encoding="utf-8") as f:
         m = json.load(f)
     if m["date"] != datetime.date.today().isoformat():
         sys.exit("manifest.json не за сегодня, ничего не публикую")
@@ -480,4 +715,4 @@ def publish():
 
 
 if __name__ == "__main__":
-    {"generate": generate, "publish": publish}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()
+    {"generate": generate, "publish": publish, "news": news, "publish_news": publish_news}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()
