@@ -10,7 +10,7 @@ import os, sys, io, re, json, time, datetime, textwrap, html as htmllib, request
 from urllib.parse import urljoin
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
 
-GRAPH = "https://graph.facebook.com/v26.0"
+GRAPH = "https://graph.facebook.com/v27.0"
 IG_ID = os.environ.get("IG_USER_ID", "")
 IG_TOKEN = os.environ.get("IG_TOKEN", "")
 BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")  # где лежит папка public/
@@ -456,6 +456,11 @@ def publish_container(container_id):
 
 
 def publish():
+    global IG_ID
+    if not IG_ID:                       # номер аккаунта берём по токену
+        acc = api("GET", "me/assigned_instagram_accounts")
+        IG_ID = acc["data"][0]["id"]
+        print("Instagram-аккаунт найден:", IG_ID)
     with open(f"{OUT}/manifest.json", encoding="utf-8") as f:
         m = json.load(f)
     if m["date"] != datetime.date.today().isoformat():
