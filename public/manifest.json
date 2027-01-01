@@ -1,17 +1,17 @@
 {
-  "date": "2026-12-31",
+  "date": "2027-01-01",
   "items": [
     {
       "type": "story",
       "files": [
-        "2026-12-31-s.jpg"
+        "2027-01-01-a.jpg"
       ],
       "caption": ""
     },
     {
       "type": "story",
       "files": [
-        "2026-12-31-b.jpg"
+        "2027-01-01-b.jpg"
       ],
       "caption": ""
     }
