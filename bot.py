@@ -596,13 +596,10 @@ def generate():
 
 
 # ---------- Игровые новости: ищем громкую новость и публикуем сторис (не больше одной в день) ----------
+# Только сайты, которые отдают полный текст статьи (GameSpot, Eurogamer, RPS, Kotaku и IGN отвечают 403)
 NEWS_FEEDS = {
     "PC Gamer": "https://www.pcgamer.com/rss/",
     "Tom's Hardware": "https://www.tomshardware.com/feeds/all",
-    "GameSpot": "https://www.gamespot.com/feeds/mashup/",
-    "Eurogamer": "https://www.eurogamer.net/feed",
-    "Rock Paper Shotgun": "https://www.rockpapershotgun.com/feed",
-    "Kotaku": "https://kotaku.com/rss",
     "StopGame": "https://stopgame.ru/rss/rss_news.xml",
 }
 NEWS_MODEL = "claude-sonnet-5-5"   # для выбора новости берём модель посильнее
