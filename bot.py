@@ -18,7 +18,7 @@ OUT = "public"
 MODEL = "claude-haiku-5-5"
 FEED_POSTS = False   # False: только сторис. True: ещё посты и карусели в ленту
 TOPIC_STORIES = False   # True: вернуть ежедневные сторис с советами и акциями (пн, пт)
-NEWS_STYLE = os.environ.get("NEWS_STYLE", "2")   # фон новостей: "2" светлый, "3" картинка игры или новости
+NEWS_STYLE = os.environ.get("NEWS_STYLE", "3")   # фон новостей: "2" светлый, "3" картинка игры или новости
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 # 0 = понедельник. (тип, тема)
