@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: "30 5-19/2 * * *"   # каждые 2 часа с 08:30 до 22:30 по Минску
   workflow_dispatch:
+    inputs:
+      repost:
+        description: "Имя готовой картинки из public/, чтобы выпустить её ещё раз (обычно пусто)"
+        type: string
+        default: ""
 permissions:
   contents: write
 concurrency:
@@ -20,6 +25,7 @@ jobs:
       - run: python bot.py news
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          REPOST: ${{ inputs.repost }}
       - run: |
           git config user.name "bot"
           git config user.email "bot@users.noreply.github.com"

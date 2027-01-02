@@ -911,6 +911,14 @@ def news():
     if os.path.exists(mpath):
         os.remove(mpath)                       # чтобы не публиковать вчерашнее повторно
     today = datetime.date.today().isoformat()
+    repost = os.path.basename(os.environ.get("REPOST", ""))
+    if repost:                                 # ручной запуск: выпустить готовую картинку из public/
+        if not os.path.exists(f"{OUT}/{repost}"):
+            sys.exit(f"Нет файла {OUT}/{repost}")
+        with open(mpath, "w", encoding="utf-8") as f:
+            json.dump({"date": today, "items": [{"type": "story", "files": [repost], "caption": ""}]}, f, ensure_ascii=False, indent=2)
+        print("Повторный выпуск:", repost)
+        return
     state = {"date": "", "count": 0, "posted": []}
     if os.path.exists(spath):
         with open(spath, encoding="utf-8") as f:
