@@ -18,6 +18,7 @@ OUT = "public"
 MODEL = "claude-haiku-5-5"
 FEED_POSTS = False   # False: только сторис. True: ещё посты и карусели в ленту
 TOPIC_STORIES = False   # True: вернуть ежедневные сторис с советами и акциями (пн, пт)
+NEWS_STYLE = os.environ.get("NEWS_STYLE", "2")   # фон новостей: "2" светлый, "3" картинка игры или новости
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 # 0 = понедельник. (тип, тема)
@@ -101,7 +102,17 @@ def wrap_px(d, text, fnt, max_w):
     return rows
 
 
-def render(path, title, lines, size, footer="256bit.by", kicker=None):
+def picture_bg(pic, w, h):
+    """Картинка на весь кадр, затемнённая сверху вниз."""
+    img = ImageOps.fit(pic.convert("RGB"), (w, h), Image.LANCZOS)
+    shade = Image.new("L", (1, h))
+    for y in range(h):
+        k = min(max((y - 330) / 170, 0), 1)          # до логотипа светлее, под текстом темнее
+        shade.putpixel((0, y), int(255 * (0.25 + 0.45 * k)))
+    return Image.composite(Image.new("RGB", (w, h), (12, 12, 16)), img, shade.resize((w, h)))
+
+
+def render(path, title, lines, size, footer="256bit.by", kicker=None, bg=None):
     w, h = size
     story = h > 1500
     top = 250 if story else 90          # зоны, закрытые интерфейсом сторис
@@ -114,7 +125,13 @@ def render(path, title, lines, size, footer="256bit.by", kicker=None):
     for y in range(h):                   # мягкий светло-оранжевый градиент
         k = y / h
         d.line([(0, y), (w, y)], fill=(255, int(255 - 22 * k), int(255 - 70 * k)))
-    d.ellipse([w - 330, -230, w + 230, 330], fill=(255, 226, 170))   # декор
+    c_title, c_text = DARK, TEXT
+    if bg is not None:                       # фон из картинки: затемняем, чтобы белый текст читался
+        img = picture_bg(bg, w, h)
+        d = ImageDraw.Draw(img)
+        c_title = c_text = (255, 255, 255)
+    else:
+        d.ellipse([w - 330, -230, w + 230, 330], fill=(255, 226, 170))   # декор
 
     # логотип (или текст, если не загрузился)
     logo = get_logo()
@@ -142,7 +159,7 @@ def render(path, title, lines, size, footer="256bit.by", kicker=None):
         size_t -= 2                             # длинный заголовок уменьшаем до трёх строк
     f_title = font(size_t)
     for row in wrap_px(d, title, f_title, max_w):
-        d.text((margin, y), row, font=f_title, fill=DARK)
+        d.text((margin, y), row, font=f_title, fill=c_title)
         y += size_t + 20
     d.rounded_rectangle([margin, y + 10, margin + 170, y + 22], radius=6, fill=ORANGE)
     y += 70
@@ -165,7 +182,7 @@ def render(path, title, lines, size, footer="256bit.by", kicker=None):
         dot = y + round(size_txt * 0.3)
         d.ellipse([margin, dot, margin + 24, dot + 24], fill=ORANGE)
         for row in rows:
-            d.text((margin + 55, y), row, font=f_txt, fill=TEXT)
+            d.text((margin + 55, y), row, font=f_txt, fill=c_text)
             y += step
         y += gap
 
@@ -699,7 +716,7 @@ def ask_news(items):
 
 
 def fetch_article(url):
-    """Текст статьи целиком (абзацы). Не получилось: пустая строка."""
+    """Текст статьи целиком (абзацы) и адрес её главной картинки. Не получилось: ("", None)."""
     try:
         r = requests.get(url, headers=UA, timeout=30)
         r.raise_for_status()
@@ -708,14 +725,63 @@ def fetch_article(url):
         page = re.sub(r"<(script|style|noscript|aside|footer|nav)\b.*?</\1>", " ", r.text, flags=re.S | re.I)
         paras = [re.sub(r"\s+", " ", htmllib.unescape(re.sub(r"<[^>]+>", " ", p))).strip()
                  for p in re.findall(r"<p\b[^>]*>(.*?)</p>", page, re.S | re.I)]
-        return "\n".join(p for p in paras if len(p) > 40)[:10000]
+        return "\n".join(p for p in paras if len(p) > 40)[:10000], _meta(r.text, "og:image")
     except Exception as e:
         print("Статья не открылась:", e)
-        return ""
+        return "", None
+
+
+def _load_picture(url):
+    """Скачивает картинку. Мелкие не берём: на весь экран они будут мутными."""
+    try:
+        r = requests.get(url, headers=UA, timeout=30)
+        r.raise_for_status()
+        im = Image.open(io.BytesIO(r.content))
+        im.load()
+        if im.width >= 1000 and im.height >= 560:
+            return im
+        print("Картинка мелкая:", url, im.size)
+    except Exception as e:
+        print("Картинка не загрузилась:", url, e)
+    return None
+
+
+def steam_art(game):
+    """Официальная заставка игры из магазина Steam. Только при точном совпадении названия."""
+    norm = lambda t: re.sub(r"[^a-z0-9а-яё]", "", t.lower())
+    try:
+        r = requests.get("https://store.steampowered.com/api/storesearch/",
+                         params={"term": game, "l": "english", "cc": "US"}, headers=UA, timeout=30)
+        r.raise_for_status()
+        app = next((i["id"] for i in r.json().get("items", []) if norm(i["name"]) == norm(game)), None)
+        if app is None:
+            print("В Steam нет игры с точным названием:", game)
+            return None
+        im = _load_picture(f"https://shared.steamstatic.com/store_item_assets/steam/apps/{app}/library_hero.jpg")
+        if im is not None:
+            return im
+        r = requests.get("https://store.steampowered.com/api/appdetails", params={"appids": app}, headers=UA, timeout=30)
+        r.raise_for_status()
+        shots = r.json()[str(app)].get("data", {}).get("screenshots", [])
+        return _load_picture(shots[0]["path_full"]) if shots else None
+    except Exception as e:
+        print("Steam недоступен:", e)
+        return None
+
+
+def news_picture(game, article_image):
+    """Фон для новости: заставка игры, иначе картинка из новости, иначе None (светлый фон)."""
+    im = steam_art(game) if game else None
+    if im is not None:
+        print("Фон: заставка игры из Steam:", game)
+        return im
+    im = _load_picture(article_image) if article_image else None
+    print("Фон:", "картинка из новости" if im is not None else "обычный светлый")
+    return im
 
 
 def write_news(item, article):
-    """Подробный текст для сторис по полной статье. Возвращает (title, points)."""
+    """Подробный текст для сторис по полной статье. Возвращает (title, points, game)."""
     import anthropic
     system = (
         "Ты редактор игрового раздела магазина компьютерной техники 256bit.by. По статье напиши сторис по-русски. "
@@ -724,8 +790,8 @@ def write_news(item, article):
         "Если новость об игре или устройстве и в статье есть дата выхода, первый пункт: «Дата выхода: ...» "
         "с точной датой (или годом, кварталом), как в статье. Если даты в статье нет, не упоминай её и не придумывай. "
         "Дальше самое полезное: что это такое, платформы, цена, главные особенности, характеристики. "
-        'Верни ТОЛЬКО JSON: {"title": "заголовок до 6 слов", "points": ["от 3 до 5 пунктов, каждый до 10 слов, без точки в конце"]}. '
-        "Если фактов мало, верни меньше пунктов."
+        'Верни ТОЛЬКО JSON: {"title": "заголовок до 6 слов", "points": ["от 3 до 5 пунктов, каждый до 10 слов, без точки в конце"], "game": "официальное английское название игры или null"}. '
+        "Если фактов мало, верни меньше пунктов. В game укажи игру, только если новость именно о ней."
     )
     published = item["date"].strftime("%Y-%m-%d")
     msg = anthropic.Anthropic().messages.create(
@@ -733,7 +799,7 @@ def write_news(item, article):
         messages=[{"role": "user", "content": f"Заголовок: {item['title']}\nОпубликовано: {published}\n\n{article}"}])
     text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
     data = json.loads(text[text.index("{"): text.rindex("}") + 1])
-    return str(data["title"]), [str(p) for p in data["points"]][:5]
+    return str(data["title"]), [str(p) for p in data["points"]][:5], data.get("game")
 
 
 def news():
@@ -759,16 +825,18 @@ def news():
     if not pick:
         print("Подходящей громкой новости пока нет")
         return
-    article = fetch_article(pick["item"]["link"])
+    article, article_image = fetch_article(pick["item"]["link"])
     print("Длина текста статьи:", len(article))
+    game = None
     if len(article) > 400:                     # иначе остаётся короткий текст из ленты
         try:
-            pick["title"], pick["points"] = write_news(pick["item"], article)
+            pick["title"], pick["points"], game = write_news(pick["item"], article)
         except Exception as e:
             print("Подробный текст не получился, беру короткий:", e)
     name = f"news-{today}.jpg"
     render(f"{OUT}/{name}", pick["title"], pick["points"], (1080, 1920),
-           footer="Источник: " + pick["item"]["source"], kicker="ИГРОВЫЕ НОВОСТИ")
+           footer="Источник: " + pick["item"]["source"], kicker="ИГРОВЫЕ НОВОСТИ",
+           bg=news_picture(game, article_image) if NEWS_STYLE == "3" else None)
     with open(mpath, "w", encoding="utf-8") as f:
         json.dump({"date": today, "items": [{"type": "story", "files": [name], "caption": ""}]}, f, ensure_ascii=False, indent=2)
     state = {"date": today, "count": state["count"] + 1, "posted": (state.get("posted", []) + [pick["item"]["link"]])[-100:]}
