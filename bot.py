@@ -188,7 +188,8 @@ def render(path, title, lines, size, footer="256bit.by", kicker=None, bg=None):
 
     # оранжевая плашка внизу
     band_top = h - band_h
-    d.rectangle([0, band_top, w, h], fill=ORANGE)
+    if bg is None:                           # поверх картинки полосы нет, только текст
+        d.rectangle([0, band_top, w, h], fill=ORANGE)
     pw = d.textlength(PHONE, font=font(40))
     fs = 60
     while fs > 20 and d.textlength(footer, font=font(fs)) > w - 2 * margin - pw - 30:
