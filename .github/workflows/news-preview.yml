@@ -26,7 +26,7 @@ jobs:
           st = json.load(open("public/news_state.json"))
           print("ПРОВЕРКА второй пример")
           for n in (0, 1):
-              st["hw_count"] = n; f = bot.make_news("hardware", "test", st)
+              st["hw_count"] = 0; f = bot.make_news("hardware", "test", st)
               if f: shutil.copy("public/" + f, f"preview/b{n}.jpg")
           P
           git config user.name "bot"

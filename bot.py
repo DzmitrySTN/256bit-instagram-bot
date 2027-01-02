@@ -652,7 +652,7 @@ NEWS_KINDS = {
     "hardware": {
         "feeds": {"3DNews": "https://3dnews.ru/news/rss/",
                   "Tom's Hardware": "https://www.tomshardware.com/feeds/all"},
-        "per_day": 2, "min_hype": [7, 8], "max_age": 24,      # вторая новость за день только очень громкая
+        "per_day": 2, "min_hype": [6, 7], "max_age": 24,      # вторая новость за день только если громче обычного
         "kicker": "НОВОСТИ ЖЕЛЕЗА", "file": "hw", "counter": "hw_count",
         "topic": "про компьютерное железо для дома и игр: видеокарты, процессоры, память, SSD, материнские платы, "
                  "мониторы, охлаждение, ноутбуки, цены на них. Основной источник 3DNews: новость с другого сайта бери, "
@@ -772,7 +772,7 @@ def ask_news(items, kind="game", min_hype=7, recent=()):
     if idx is None or not isinstance(idx, int) or not 0 <= idx < len(items):
         return None
     if float(data.get("hype") or 0) < min_hype:
-        print("Лучшая новость недостаточно громкая:", data.get("hype"))
+        print("Лучшая новость недостаточно громкая:", data.get("hype"), "|", items[idx]["title"])
         return None
     item = items[idx]
     return {"item": item, "title": str(data["title"]), "points": [str(p) for p in data.get("points", [])][:3]}
