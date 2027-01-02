@@ -1,8 +1,19 @@
 name: daily-instagram
 on:
   schedule:
-    - cron: "0 6 * * *"   # 06:00 UTC = 09:00 по Минску
+    # Несколько попыток: GitHub может опоздать или пропустить запуск.
+    # Бот сам следит, чтобы за день опубликовать только один раз.
+    - cron: "17 6 * * *"   # 09:17 по Минску
+    - cron: "47 6 * * *"
+    - cron: "17 7 * * *"
+    - cron: "47 7 * * *"
+    - cron: "23 9 * * *"
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Опубликовать, даже если сегодня уже публиковали"
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency:
@@ -11,6 +22,8 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
+    env:
+      FORCE_RUN: ${{ inputs.force && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -27,8 +40,22 @@ jobs:
           git commit -m "daily $(date +%F)" || true
           git pull --rebase
           git push
-      - run: sleep 45
-      - run: python bot.py publish
+      - name: Ждём, пока картинки станут доступны
+        if: ${{ hashFiles('public/manifest.json') != '' }}
+        run: sleep 45
+      - name: Публикуем сторис
+        if: ${{ hashFiles('public/manifest.json') != '' }}
+        run: python bot.py publish
         env:
           IG_TOKEN: ${{ secrets.IG_TOKEN }}
           PUBLIC_BASE_URL: ${{ secrets.PUBLIC_BASE_URL }}
+      - name: Отмечаем день выполненным
+        if: ${{ hashFiles('public/manifest.json') != '' }}
+        run: |
+          python bot.py mark_done
+          git config user.name "bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add public
+          git commit -m "done $(date +%F)" || true
+          git pull --rebase
+          git push
