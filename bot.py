@@ -65,6 +65,7 @@ def font(size):
 ORANGE = (253, 156, 18)      # фирменный цвет сайта #fd9c12
 DARK = (27, 27, 31)
 TEXT = (58, 58, 64)
+STORY_BAND = 205              # высота оранжевой полосы внизу сторис
 PHONE = "+375 29 26-777-26"
 LOGO_URL = "https://256bit.by/upload/CMax/b58/ygekkrdkoqwz1c3tz7bgquiypvcz030j.png"
 
@@ -103,7 +104,7 @@ def render(path, title, lines, size, footer="256bit.by", kicker=None):
     w, h = size
     story = h > 1500
     top = 250 if story else 90          # зоны, закрытые интерфейсом сторис
-    bottom_margin = 260 if story else 0
+    band_h = STORY_BAND if story else 150
     margin = 80
     max_w = w - 2 * margin
 
@@ -146,7 +147,7 @@ def render(path, title, lines, size, footer="256bit.by", kicker=None):
     y += 70
 
     # пункты
-    limit = h - bottom_margin - 150 - 20        # ниже начинается оранжевая плашка
+    limit = h - band_h - 20        # ниже начинается оранжевая плашка
     size_txt = 46
     while True:                                 # много текста: уменьшаем шрифт, чтобы всё влезло
         f_txt, step, gap = font(size_txt), round(size_txt * 1.43), round(size_txt * 0.65)
@@ -168,7 +169,7 @@ def render(path, title, lines, size, footer="256bit.by", kicker=None):
         y += gap
 
     # оранжевая плашка внизу
-    band_top = h - bottom_margin - 150
+    band_top = h - band_h
     d.rectangle([0, band_top, w, h], fill=ORANGE)
     pw = d.textlength(PHONE, font=font(40))
     fs = 60
@@ -372,7 +373,7 @@ def render_build(path, b):
     y += 85
 
     if b["photo"] is not None:                      # карточка с фото
-        card_w, card_h = w - 2 * margin, 560
+        card_w, card_h = w - 2 * margin, 740
         card, mask = photo_card(b["photo"], card_w, card_h)
         img.paste(card, (margin, y), mask)
         y += card_h + 30
@@ -398,7 +399,7 @@ def render_build(path, b):
         d.text((margin + 40, y + 16), txt, font=f_p, fill="white")
         d.text((margin, y + 124), "Актуальную цену смотрите на сайте", font=font(32), fill=TEXT)
 
-    band_top = h - 260 - 150
+    band_top = h - STORY_BAND
     d.rectangle([0, band_top, w, h], fill=ORANGE)
     d.text((margin, band_top + 38), "256bit.by", font=font(60), fill="white")
     pw = d.textlength(PHONE, font=font(40))
