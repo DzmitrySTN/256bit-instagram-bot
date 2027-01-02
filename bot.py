@@ -530,7 +530,7 @@ def generate():
 # ---------- Игровые новости: ищем громкую новость и публикуем сторис (не больше одной в день) ----------
 NEWS_FEEDS = {
     "PC Gamer": "https://www.pcgamer.com/rss/",
-    "IGN": "https://feeds.ign.com/ign/games-all",
+    "Tom's Hardware": "https://www.tomshardware.com/feeds/all",
     "GameSpot": "https://www.gamespot.com/feeds/mashup/",
     "Eurogamer": "https://www.eurogamer.net/feed",
     "Rock Paper Shotgun": "https://www.rockpapershotgun.com/feed",
@@ -678,6 +678,9 @@ def news():
     with open(spath, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, indent=2)
     print("Новость выбрана:", pick["item"]["source"], "|", pick["item"]["title"])
+    print("Ссылка:", pick["item"]["link"])
+    print("Описание:", pick["item"]["snippet"])
+    print("Текст на картинке:", pick["title"], "|", pick["points"])
 
 
 def publish_news():

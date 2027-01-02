@@ -4,7 +4,7 @@ on:
   push:
     branches: [claude/project-thread-608z27]
 permissions:
-  contents: read
+  contents: write
 jobs:
   preview:
     runs-on: ubuntu-latest
@@ -17,9 +17,11 @@ jobs:
       - run: python bot.py news
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      - run: cat public/news_state.json || true
-      - uses: actions/upload-artifact@v4
-        with:
-          name: news-preview
-          path: public/news*
-          if-no-files-found: warn
+      - name: Кладём картинку в эту же ветку для просмотра
+        run: |
+          mkdir -p preview && cp public/news-*.jpg preview/
+          git config user.name "bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add preview
+          git commit -m "preview"
+          git push
