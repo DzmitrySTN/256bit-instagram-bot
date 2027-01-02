@@ -1,0 +1,38 @@
+name: news-preview
+# Временный файл: только рисует картинки, в Instagram ничего не публикует.
+on:
+  push:
+    branches: [claude/project-thread-608z27]
+permissions:
+  contents: write
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r requirements.txt
+      - env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          mkdir -p preview
+          python - <<'P'
+          import re, requests, bot, datetime
+          for u in ["https://3dnews.ru/robots.txt","https://3dnews.ru/news/rss/","https://3dnews.ru/breaking/rss/","https://3dnews.ru/hardware-news/rss/","https://3dnews.ru/video/rss/","https://3dnews.ru/cpu/rss/","https://3dnews.ru/hardware-news"]:
+              try:
+                  r = requests.get(u, headers=bot.UA, timeout=20)
+                  print("ПРОВЕРКА", u, r.status_code, r.headers.get("Content-Type"), len(r.content), r.url)
+                  if "robots" in u: print("ПРОВЕРКА robots", r.text[:900].replace("\n", " / "))
+                  if "rss" in u and r.ok:
+                      it = bot.parse_feed(r.content, "3DNews"); print("ПРОВЕРКА всего", len(it))
+                      for i in it[:40]: print("ПРОВЕРКА -", i["date"], i["title"], i["link"])
+                      if it:
+                          t, p = bot.fetch_article(it[0]["link"]); print("ПРОВЕРКА статья", len(t), t[:1500].replace("\n", " / ")); print("ПРОВЕРКА og", bot._meta(p, "og:image"), re.findall(r'(?:src|href)="([^"]+\.(?:jpe?g|png|webp))"', p)[:15])
+              except Exception as e: print("ПРОВЕРКА", u, e)
+          P
+          git config user.name "bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add preview
+          git diff --cached --quiet || (git commit -m "preview" && git push)
