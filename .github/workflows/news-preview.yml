@@ -19,18 +19,18 @@ jobs:
         run: |
           mkdir -p preview
           python - <<'P'
-          import re, requests, bot, datetime
-          for u in ["https://3dnews.ru/robots.txt","https://3dnews.ru/news/rss/","https://3dnews.ru/breaking/rss/","https://3dnews.ru/hardware-news/rss/","https://3dnews.ru/video/rss/","https://3dnews.ru/cpu/rss/","https://3dnews.ru/hardware-news"]:
-              try:
-                  r = requests.get(u, headers=bot.UA, timeout=20)
-                  print("ПРОВЕРКА", u, r.status_code, r.headers.get("Content-Type"), len(r.content), r.url)
-                  if "robots" in u: print("ПРОВЕРКА robots", r.text[:900].replace("\n", " / "))
-                  if "rss" in u and r.ok:
-                      it = bot.parse_feed(r.content, "3DNews"); print("ПРОВЕРКА всего", len(it))
-                      for i in it[:40]: print("ПРОВЕРКА -", i["date"], i["title"], i["link"])
-                      if it:
-                          t, p = bot.fetch_article(it[0]["link"]); print("ПРОВЕРКА статья", len(t), t[:1500].replace("\n", " / ")); print("ПРОВЕРКА og", bot._meta(p, "og:image"), re.findall(r'(?:src|href)="([^"]+\.(?:jpe?g|png|webp))"', p)[:15])
-              except Exception as e: print("ПРОВЕРКА", u, e)
+          import re, requests, bot, io
+          from PIL import Image
+          for u in ["https://3dnews.ru/hardware-news/rss/","https://3dnews.ru/news/rss/","https://3dnews.ru/breaking/rss/"]:
+              r = requests.get(u, headers=bot.UA, timeout=20); t = r.text
+              its = re.findall(r"<item>.*?</item>", t, re.S)
+              L = [len(re.sub("<[^>]+>", "", (re.findall(r"<description>(.*?)</description>", i, re.S) or [""])[0])) for i in its]
+              print("ПРОВЕРКА", u, len(its), "описания", sorted(L)[::max(1, len(L)//8)])
+              for i in [x for x in its if "1153301" in x or "1153313" in x][:2]: print("ПРОВЕРКА RAW", i[:3500].replace("\n", " "))
+              for im in re.findall(r'(?:url|src)="([^"]+\.(?:jpe?g|png|webp)[^"]*)"', " ".join(its[:30]))[:2]:
+                  try:
+                      q = requests.get(im, headers=bot.UA, timeout=20); print("ПРОВЕРКА IMG", im, q.status_code, Image.open(io.BytesIO(q.content)).size if q.ok else "")
+                  except Exception as e: print("ПРОВЕРКА IMG", im, e)
           P
           git config user.name "bot"
           git config user.email "bot@users.noreply.github.com"
