@@ -29,9 +29,8 @@ jobs:
               if v2: bot.render(f"preview/{tag}-v2.jpg", t, p, (1080, 1920), **kw)
               bot.render(f"preview/{tag}-v3.jpg", t, p, (1080, 1920), bg=bot.news_picture(g, og), **kw)
           go(next(i for i in items if "skyblivion" in i["link"]), "sky", True)
-          go(next(i for i in items if i["source"] == "Tom's Hardware"), "hw")
-          im = bot.steam_art("ELDEN RING"); print("ПРОВЕРКА steam", im and im.size)
-          bot.render("preview/steam-v3.jpg", "Проверка заставки из Steam", ["Дата выхода: пример текста"] * 4, (1080, 1920), kicker="ИГРОВЫЕ НОВОСТИ", bg=im)
+          im = bot.steam_art("ELDEN RING")
+          bot.render("preview/steam-v3.jpg", "Пример фона: Elden Ring", ["Так выглядит заставка из Steam", "Здесь будет текст новости"], (1080, 1920), kicker="ИГРОВЫЕ НОВОСТИ", bg=im)
           P
           git config user.name "bot"
           git config user.email "bot@users.noreply.github.com"
