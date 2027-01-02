@@ -19,15 +19,9 @@ jobs:
         run: |
           mkdir -p preview
           python - <<'P'
-          import bot, shutil, glob, os, json
-          bot.news()                                   # как сегодня: игровая уже вышла
-          for f in glob.glob("public/hw-*.jpg"): shutil.copy(f, "preview/a-" + os.path.basename(f))
-          bot.NEWS_KINDS["hardware"]["max_age"] = 72   # больше примеров
-          st = json.load(open("public/news_state.json"))
-          print("ПРОВЕРКА второй пример")
-          for n in (0, 1):
-              st["hw_count"] = 0; f = bot.make_news("hardware", "test", st)
-              if f: shutil.copy("public/" + f, f"preview/b{n}.jpg")
+          import bot
+          a, _ = bot.fetch_article("https://www.tomshardware.com/pc-components/ssds/client-ssds-set-to-get-cheaper-in-early-2027-nand-flash-market-heads-for-oversupply-as-pc-demand-weakens")
+          print("ПРОВЕРКА", a[900:].replace("\n", " / "))
           P
           git config user.name "bot"
           git config user.email "bot@users.noreply.github.com"
