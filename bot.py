@@ -449,9 +449,31 @@ def promo_story(today, tag):
         return None
 
 
+def daily_done(day_iso):
+    p = f"{OUT}/daily_done.json"
+    if not os.path.exists(p):
+        return False
+    with open(p, encoding="utf-8") as f:
+        return json.load(f).get("date") == day_iso
+
+
+def mark_done():
+    """Вызывается после успешной публикации: на сегодня больше ничего не делаем."""
+    os.makedirs(OUT, exist_ok=True)
+    with open(f"{OUT}/daily_done.json", "w", encoding="utf-8") as f:
+        json.dump({"date": datetime.date.today().isoformat()}, f)
+    print("День отмечен как выполненный")
+
+
 def generate():
     os.makedirs(OUT, exist_ok=True)
     today = datetime.date.today()
+    mp = f"{OUT}/manifest.json"
+    if os.environ.get("FORCE_RUN") != "1" and daily_done(today.isoformat()):
+        if os.path.exists(mp):
+            os.remove(mp)                    # чтобы не публиковать повторно
+        print("Сегодня уже опубликовано, ничего не делаю")
+        return
     plan = PLAN[today.weekday()]
     tag = today.isoformat()
     items = []
@@ -715,4 +737,4 @@ def publish(manifest="manifest.json"):
 
 
 if __name__ == "__main__":
-    {"generate": generate, "publish": publish, "news": news, "publish_news": publish_news}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()
+    {"generate": generate, "publish": publish, "news": news, "publish_news": publish_news, "mark_done": mark_done}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()

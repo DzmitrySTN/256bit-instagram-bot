@@ -1,0 +1,25 @@
+name: news-preview
+# Временный файл: только рисует картинку новости, в Instagram ничего не публикует.
+on:
+  push:
+    branches: [claude/project-thread-608z27]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r requirements.txt
+      - run: python bot.py news
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - run: cat public/news_state.json || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: news-preview
+          path: public/news*
+          if-no-files-found: warn
