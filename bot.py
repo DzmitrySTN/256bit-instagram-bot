@@ -823,18 +823,25 @@ def news():
     if not items:
         print("Свежих новостей нет")
         return
-    pick = ask_news(items)
-    if not pick:
-        print("Подходящей громкой новости пока нет")
+    while items:
+        pick = ask_news(items)
+        if not pick:
+            print("Подходящей громкой новости пока нет")
+            return
+        src = pick["item"]["source"]
+        article, article_image = fetch_article(pick["item"]["link"])
+        print("Длина текста статьи:", len(article))
+        if len(article) > 400:
+            try:
+                pick["title"], pick["points"], game = write_news(pick["item"], article)
+                break
+            except Exception as e:
+                print("Подробный текст не получился:", e)
+        print("Без полной статьи новость будет слишком короткой, ищу на других сайтах, кроме", src)
+        items = [i for i in items if i["source"] != src]
+    else:
+        print("Ни одна статья не открылась, попробуем в следующий запуск")
         return
-    article, article_image = fetch_article(pick["item"]["link"])
-    print("Длина текста статьи:", len(article))
-    game = None
-    if len(article) > 400:                     # иначе остаётся короткий текст из ленты
-        try:
-            pick["title"], pick["points"], game = write_news(pick["item"], article)
-        except Exception as e:
-            print("Подробный текст не получился, беру короткий:", e)
     name = f"news-{today}.jpg"
     render(f"{OUT}/{name}", pick["title"], pick["points"], (1080, 1920),
            footer="Источник: " + pick["item"]["source"], kicker="ИГРОВЫЕ НОВОСТИ",

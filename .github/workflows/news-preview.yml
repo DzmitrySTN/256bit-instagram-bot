@@ -20,23 +20,18 @@ jobs:
           mkdir -p preview
           python - <<'P'
           import bot
+          bot.NEWS_MAX_AGE_HOURS = 24 * 30
           items = bot.collect_news()
-          def go(it, tag, need_steam=False):
-              art, og = bot.fetch_article(it["link"])
-              if len(art) < 400: return False
-              t, p, g = bot.write_news(it, art)
-              im = bot.steam_art(g) if g else None
-              if need_steam and im is None: return False
-              print("ПРОВЕРКА", tag, it["link"], "|", t, "|", p, "|", g)
-              bot.render(f"preview/{tag}.jpg", t, p, (1080, 1920), footer="Источник: " + it["source"],
-                         kicker="ИГРОВЫЕ НОВОСТИ", bg=im or bot.news_picture(None, og))
-              print("СТАТЬЯ", tag, art[:6000].replace("\n", " / "))
-              return True
-          go(next(i for i in items if "skyblivion" in i["link"]), "sky")
-          games = [i for i in items if i["source"] != "Tom's Hardware" and "skyblivion" not in i["link"]]
-          for it in games[:10]:
-              if go(it, "game", True): break
-          bot.render("preview/steam.jpg", "Пример фона: Elden Ring", ["Так выглядит заставка из Steam", "Здесь будет текст новости"], (1080, 1920), footer="Источник: PC Gamer", kicker="ИГРОВЫЕ НОВОСТИ", bg=bot.steam_art("ELDEN RING"))
+          seen = set()
+          for it in items:
+              if it["source"] in seen: continue
+              seen.add(it["source"])
+              print("ПРОВЕРКА", it["source"], len(bot.fetch_article(it["link"])[0]))
+          bot.NEWS_MAX_AGE_HOURS = 30
+          bot.NEWS_STYLE = "3"
+          bot.news()
+          import shutil, glob
+          for f in glob.glob("public/news-*.jpg"): shutil.copy(f, "preview/")
           P
           git config user.name "bot"
           git config user.email "bot@users.noreply.github.com"
