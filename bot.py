@@ -135,10 +135,13 @@ def render(path, title, lines, size, footer="256bit.by", kicker=None):
     # заголовок
     if not lines:
         y = max(y, int(h * 0.33))
-    f_title = font(78)
+    size_t = 78
+    while size_t > 60 and len(wrap_px(d, title, font(size_t), max_w)) > 3:
+        size_t -= 2                             # длинный заголовок уменьшаем до трёх строк
+    f_title = font(size_t)
     for row in wrap_px(d, title, f_title, max_w):
         d.text((margin, y), row, font=f_title, fill=DARK)
-        y += 98
+        y += size_t + 20
     d.rounded_rectangle([margin, y + 10, margin + 170, y + 22], radius=6, fill=ORANGE)
     y += 70
 
@@ -148,9 +151,14 @@ def render(path, title, lines, size, footer="256bit.by", kicker=None):
     while True:                                 # много текста: уменьшаем шрифт, чтобы всё влезло
         f_txt, step, gap = font(size_txt), round(size_txt * 1.43), round(size_txt * 0.65)
         wrapped = [wrap_px(d, line, f_txt, max_w - 60) for line in lines]
-        if size_txt <= 28 or y + sum(len(rows) * step + gap for rows in wrapped) <= limit:
+        if y + sum(len(rows) * step + gap for rows in wrapped) - gap <= limit:
             break
-        size_txt -= 2
+        if size_txt > 34:
+            size_txt -= 2
+        elif len(lines) > 1:
+            lines = lines[:-1]                  # мельче уже не прочитать: убираем последний пункт
+        else:
+            break
     for rows in wrapped:
         dot = y + round(size_txt * 0.3)
         d.ellipse([margin, dot, margin + 24, dot + 24], fill=ORANGE)
@@ -164,7 +172,7 @@ def render(path, title, lines, size, footer="256bit.by", kicker=None):
     d.rectangle([0, band_top, w, h], fill=ORANGE)
     pw = d.textlength(PHONE, font=font(40))
     fs = 60
-    while fs > 28 and d.textlength(footer, font=font(fs)) > w - 2 * margin - pw - 30:
+    while fs > 20 and d.textlength(footer, font=font(fs)) > w - 2 * margin - pw - 30:
         fs -= 2                                  # длинное название источника уменьшаем
     d.text((margin, band_top + 38 + (60 - fs) // 2), footer, font=font(fs), fill="white")
     d.text((w - margin - pw, band_top + 52), PHONE, font=font(40), fill="white")
@@ -681,7 +689,7 @@ def write_news(item, article):
         "Если новость об игре или устройстве и в статье есть дата выхода, первый пункт: «Дата выхода: ...» "
         "с точной датой (или годом, кварталом), как в статье. Если даты в статье нет, не упоминай её и не придумывай. "
         "Дальше самое полезное: что это такое, платформы, цена, главные особенности, характеристики. "
-        'Верни ТОЛЬКО JSON: {"title": "заголовок до 10 слов", "points": ["от 3 до 5 пунктов, каждый до 16 слов"]}. '
+        'Верни ТОЛЬКО JSON: {"title": "заголовок до 6 слов", "points": ["от 3 до 5 пунктов, каждый до 10 слов, без точки в конце"]}. '
         "Если фактов мало, верни меньше пунктов."
     )
     published = item["date"].strftime("%Y-%m-%d")
