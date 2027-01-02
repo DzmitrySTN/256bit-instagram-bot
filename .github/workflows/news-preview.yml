@@ -19,18 +19,15 @@ jobs:
         run: |
           mkdir -p preview
           python - <<'P'
-          import re, requests, bot, io
-          from PIL import Image
-          for u in ["https://3dnews.ru/hardware-news/rss/","https://3dnews.ru/news/rss/","https://3dnews.ru/breaking/rss/"]:
-              r = requests.get(u, headers=bot.UA, timeout=20); t = r.text
-              its = re.findall(r"<item>.*?</item>", t, re.S)
-              L = [len(re.sub("<[^>]+>", "", (re.findall(r"<description>(.*?)</description>", i, re.S) or [""])[0])) for i in its]
-              print("ПРОВЕРКА", u, len(its), "описания", sorted(L)[::max(1, len(L)//8)])
-              for i in [x for x in its if "1153301" in x or "1153313" in x][:2]: print("ПРОВЕРКА RAW", i[:3500].replace("\n", " "))
-              for im in re.findall(r'(?:url|src)="([^"]+\.(?:jpe?g|png|webp)[^"]*)"', " ".join(its[:30]))[:2]:
-                  try:
-                      q = requests.get(im, headers=bot.UA, timeout=20); print("ПРОВЕРКА IMG", im, q.status_code, Image.open(io.BytesIO(q.content)).size if q.ok else "")
-                  except Exception as e: print("ПРОВЕРКА IMG", im, e)
+          import bot, shutil, glob, os, json
+          bot.news()                                   # как сегодня: игровая уже вышла
+          for f in glob.glob("public/hw-*.jpg"): shutil.copy(f, "preview/a-" + os.path.basename(f))
+          bot.NEWS_KINDS["hardware"]["max_age"] = 72   # больше примеров
+          st = json.load(open("public/news_state.json"))
+          print("ПРОВЕРКА второй пример")
+          for n in (0, 1):
+              st["hw_count"] = n; f = bot.make_news("hardware", "test", st)
+              if f: shutil.copy("public/" + f, f"preview/b{n}.jpg")
           P
           git config user.name "bot"
           git config user.email "bot@users.noreply.github.com"
