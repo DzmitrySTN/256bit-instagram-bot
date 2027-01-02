@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """256bit.by: автопубликации в Instagram.
-v1: Stories каждый день + фото/карусели по плану. Reels пока пропускаются.
+Сторис: одна игровая новость в день и сборка ПК через день.
 
 Режимы:
   python bot.py generate   - Claude пишет тексты, Pillow рисует картинки в public/
   python bot.py publish    - публикует то, что описано в public/manifest.json
 """
-import os, sys, io, re, json, time, datetime, textwrap, html as htmllib, requests
+import os, sys, io, re, json, time, random, datetime, textwrap, html as htmllib, requests
 from urllib.parse import urljoin
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
 
@@ -17,6 +17,7 @@ BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")  # где лежи�
 OUT = "public"
 MODEL = "claude-haiku-5-5"
 FEED_POSTS = False   # False: только сторис. True: ещё посты и карусели в ленту
+TOPIC_STORIES = False   # True: вернуть ежедневные сторис с советами и акциями (пн, пт)
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 # 0 = понедельник. (тип, тема)
@@ -181,7 +182,7 @@ def render(path, title, lines, size, footer="256bit.by", kicker=None):
 
 
 
-# ---------- Сторис со сборкой с сайта (по одной ссылке на день недели) ----------
+# ---------- Сторис со сборкой с сайта (номер нужен и для своего фото: photos/<номер>.jpg) ----------
 BUILDS = {
     0: "https://256bit.by/catalog/kompyutery/igrovye_kompyutery/kompyuter_256bit_amd_ryzen_5_5600x_16gb_ssd_480gb_rtx_5060_aktsiya/",
     1: "https://256bit.by/catalog/kompyutery/igrovye_kompyutery/kompyuter_256bit_intel_core_i5_12400f_16gb_ssd_480gb_rtx_3050/",
@@ -191,6 +192,7 @@ BUILDS = {
     5: "https://256bit.by/catalog/kompyutery/igrovye_kompyutery/kompyuter_256bit_amd_ryzen_5_7500f_16gb_ddr5_ssd_480gb_rtx_5070/",
     6: "https://256bit.by/catalog/kompyutery/igrovye_kompyutery/kompyuter_256bit_amd_ryzen_5_5500_16gb_ssd_480gb_rtx_5050/",
 }
+BUILD_DAY_PARITY = 0   # первый день со сборкой: 3 января 2027, дальше через день
 UA = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
     "Accept-Language": "ru-RU,ru;q=0.9",
@@ -345,6 +347,31 @@ def local_photo(day):
     return None
 
 
+def price_99(p):
+    """Округляет цену вниз до 99 на конце: 8103 -> 8099, 8199 -> 8199. Вверх никогда."""
+    return int((p + 1) // 100) * 100 - 1 if p >= 99 else p
+
+
+def builds_for(day):
+    """Сборки на этот день в порядке предпочтения. Пустой список: сегодня день без сборки.
+
+    Через день, в случайном порядке: сначала выходят все сборки по разу, потом порядок меняется."""
+    if day.toordinal() % 2 != BUILD_DAY_PARITY and os.environ.get("FORCE_RUN") != "1":
+        return []
+    keys = sorted(BUILDS)
+
+    def order(cycle):
+        o = keys[:]
+        random.Random(cycle).shuffle(o)
+        return o
+
+    cycle, pos = divmod(day.toordinal() // 2, len(keys))
+    cur = order(cycle)
+    if cur[0] == order(cycle - 1)[-1]:          # чтобы одна сборка не вышла два раза подряд
+        cur = cur[1:-1] + [cur[0], cur[-1]]     # последняя остаётся на месте
+    return cur[pos:] + cur[:pos]
+
+
 def render_build(path, b):
     w, h = 1080, 1920
     margin, top = 80, 250
@@ -391,7 +418,7 @@ def render_build(path, b):
     y += 15
 
     if b["price"]:                                  # цена только если нашли на странице
-        p = b["price"]
+        p = price_99(b["price"])
         txt = (f"{p:,.0f}" if p == int(p) else f"{p:,.2f}").replace(",", " ") + " руб."
         f_p = font(70)
         pw = d.textlength(txt, font=f_p)
@@ -514,29 +541,36 @@ def generate():
             files.append(f"{tag}-p.jpg")
         items.append({"type": kind, "files": files, "caption": c.get("caption", "")})
 
-    promo = promo_story(today, tag)
-    if promo:
-        items.append(promo)
-    else:
-        kind, topic = plan["extra"]
-        c = ask_claude(topic, kind)
-        pts = c.get("points", [])
-        if kind in ("poll", "question"):  # стикеры опросов через API недоступны
-            pts = pts + ["Ответьте нам в директ 👇"]
-        render(f"{OUT}/{tag}-s.jpg", c["title"], pts, (1080, 1920))
-        items.append({"type": "story", "files": [f"{tag}-s.jpg"], "caption": ""})
+    if TOPIC_STORIES:
+        promo = promo_story(today, tag)
+        if promo:
+            items.append(promo)
+        else:
+            kind, topic = plan["extra"]
+            c = ask_claude(topic, kind)
+            pts = c.get("points", [])
+            if kind in ("poll", "question"):  # стикеры опросов через API недоступны
+                pts = pts + ["Ответьте нам в директ 👇"]
+            render(f"{OUT}/{tag}-s.jpg", c["title"], pts, (1080, 1920))
+            items.append({"type": "story", "files": [f"{tag}-s.jpg"], "caption": ""})
 
-    url = BUILDS.get(today.weekday())      # дополнительная сторис со сборкой
-    if url:
+    for n in builds_for(today):            # сборка через день; если ссылка не открылась, берём следующую
         try:
-            b = fetch_build(url)
-            lp = local_photo(today.weekday())
+            b = fetch_build(BUILDS[n])
+            lp = local_photo(n)
             if lp is not None:
                 b["photo"] = lp                 # своё фото вместо маленьких с сайта
             render_build(f"{OUT}/{tag}-b.jpg", b)
             items.append({"type": "story", "files": [f"{tag}-b.jpg"], "caption": ""})
+            break
         except Exception as e:
-            print("Сторис со сборкой пропущена:", e)
+            print("Сборка пропущена:", BUILDS[n], e)
+
+    if not items:
+        if os.path.exists(mp):
+            os.remove(mp)                    # вчерашнее повторно не публикуем
+        print("Сегодня день без сборки" if not builds_for(today) else "Ни одна сборка не открылась")
+        return
 
     with open(f"{OUT}/manifest.json", "w", encoding="utf-8") as f:
         json.dump({"date": tag, "items": items}, f, ensure_ascii=False, indent=2)
