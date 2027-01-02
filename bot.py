@@ -102,17 +102,50 @@ def wrap_px(d, text, fnt, max_w):
     return rows
 
 
-def picture_bg(pic, w, h):
-    """Картинка на весь кадр, затемнённая сверху вниз."""
-    img = ImageOps.fit(pic.convert("RGB"), (w, h), Image.LANCZOS)
-    shade = Image.new("L", (1, h))
+def _cover(pic, w, h, focus):
+    """Заполняет кадр картинкой, обрезая по бокам вокруг главного объекта (focus: 0 слева, 1 справа)."""
+    k = max(w / pic.width, h / pic.height)
+    pic = pic.resize((max(w, round(pic.width * k)), max(h, round(pic.height * k))), Image.LANCZOS)
+    x = min(max(int(pic.width * focus - w / 2), 0), pic.width - w)
+    y = (pic.height - h) // 2
+    return pic.crop((x, y, x + w, y + h))
+
+
+def _shade(img, top, bottom, y0, y1):
+    """Затемняет картинку: от top на высоте y0 до bottom на высоте y1."""
+    w, h = img.size
+    m = Image.new("L", (1, h))
     for y in range(h):
-        k = min(max((y - 100) / 460, 0), 1)          # до логотипа светлее, под текстом темнее
-        shade.putpixel((0, y), int(255 * (0.25 + 0.45 * k)))
-    return Image.composite(Image.new("RGB", (w, h), (12, 12, 16)), img, shade.resize((w, h)))
+        k = min(max((y - y0) / (y1 - y0), 0), 1)
+        m.putpixel((0, y), int(255 * (top + (bottom - top) * k)))
+    return Image.composite(Image.new("RGB", (w, h), (12, 12, 16)), img, m.resize((w, h)))
 
 
-def render(path, title, lines, size, footer="256bit.by", kicker=None, bg=None):
+def picture_bg(pic, w, h, focus=0.5):
+    """Картинка на весь кадр: яркая сверху, темнее под текстом."""
+    return _shade(_cover(pic.convert("RGB"), w, h, focus), 0.05, 0.55, 150, 620)
+
+
+PIC_TOP = 150      # выше Instagram показывает имя аккаунта
+
+
+def picture_top(pic, w, h):
+    """Картинка целиком в верхней части, остальной кадр заполняет её размытое продолжение.
+    Возвращает (кадр, нижний край картинки)."""
+    pic = pic.convert("RGB")
+    base = _cover(pic, w, h, 0.5).filter(ImageFilter.GaussianBlur(40))
+    base = _shade(base, 0.25, 0.6, PIC_TOP, PIC_TOP + 700)
+    ph = min(round(w * pic.height / pic.width), 680)
+    fg = ImageOps.fit(pic, (w, ph), Image.LANCZOS)
+    m = Image.new("L", (1, ph), 255)
+    for i in range(50):                       # мягкие верхний и нижний края
+        m.putpixel((0, i), i * 255 // 50)
+        m.putpixel((0, ph - 1 - i), i * 255 // 50)
+    base.paste(fg, (0, PIC_TOP), m.resize((w, ph)))
+    return base, PIC_TOP + ph
+
+
+def render(path, title, lines, size, footer="256bit.by", kicker=None, bg=None, focus=None):
     w, h = size
     story = h > 1500
     top = 250 if story else 90          # зоны, закрытые интерфейсом сторис
@@ -126,8 +159,14 @@ def render(path, title, lines, size, footer="256bit.by", kicker=None, bg=None):
         k = y / h
         d.line([(0, y), (w, y)], fill=(255, int(255 - 22 * k), int(255 - 70 * k)))
     c_title, c_text = DARK, TEXT
+    under_pic = bg is not None and focus is None
+    edge = {} if bg is None else {"stroke_width": 3, "stroke_fill": (12, 12, 16)}   # обводка поверх картинки
     if bg is not None:                       # фон из картинки: затемняем, чтобы белый текст читался
-        img = picture_bg(bg, w, h)
+        if under_pic:
+            img, top = picture_top(bg, w, h)
+            top -= 40                        # логотип заходит на край картинки
+        else:
+            img = picture_bg(bg, w, h, focus)
         d = ImageDraw.Draw(img)
         c_title = c_text = (255, 255, 255)
     else:
@@ -148,18 +187,22 @@ def render(path, title, lines, size, footer="256bit.by", kicker=None, bg=None):
         d.text((margin, y), "256bit.by", font=font(72), fill=ORANGE)
         y += 150
 
-    if kicker:
-        d.text((margin, y), kicker, font=font(40), fill=ORANGE)
+    if kicker and under_pic:                 # места меньше: надпись справа от логотипа
+        left = margin + (logo.width + 50 if logo is not None else 420)
+        d.text((left, top + 62), kicker, font=font(40), fill=ORANGE, **edge)
+        y -= 20
+    elif kicker:
+        d.text((margin, y), kicker, font=font(40), fill=ORANGE, **edge)
         y += 75
     # заголовок
     if not lines:
         y = max(y, int(h * 0.33))
-    size_t = 78
-    while size_t > 60 and len(wrap_px(d, title, font(size_t), max_w)) > 3:
+    size_t = 66 if under_pic else 78
+    while size_t > 56 and len(wrap_px(d, title, font(size_t), max_w)) > 3:
         size_t -= 2                             # длинный заголовок уменьшаем до трёх строк
     f_title = font(size_t)
     for row in wrap_px(d, title, f_title, max_w):
-        d.text((margin, y), row, font=f_title, fill=c_title)
+        d.text((margin, y), row, font=f_title, fill=c_title, **edge)
         y += size_t + 20
     d.rounded_rectangle([margin, y + 10, margin + 170, y + 22], radius=6, fill=ORANGE)
     y += 70
@@ -182,7 +225,7 @@ def render(path, title, lines, size, footer="256bit.by", kicker=None, bg=None):
         dot = y + round(size_txt * 0.3)
         d.ellipse([margin, dot, margin + 24, dot + 24], fill=ORANGE)
         for row in rows:
-            d.text((margin + 55, y), row, font=f_txt, fill=c_text)
+            d.text((margin + 55, y), row, font=f_txt, fill=c_text, **edge)
             y += step
         y += gap
 
@@ -194,10 +237,9 @@ def render(path, title, lines, size, footer="256bit.by", kicker=None, bg=None):
     fs = 60
     while fs > 20 and d.textlength(footer, font=font(fs)) > w - 2 * margin - pw - 30:
         fs -= 2                                  # длинное название источника уменьшаем
-    d.text((margin, band_top + 38 + (60 - fs) // 2), footer, font=font(fs), fill="white")
-    d.text((w - margin - pw, band_top + 52), PHONE, font=font(40), fill="white")
+    d.text((margin, band_top + 38 + (60 - fs) // 2), footer, font=font(fs), fill="white", **edge)
+    d.text((w - margin - pw, band_top + 52), PHONE, font=font(40), fill="white", **edge)
     img.save(path, "JPEG", quality=92)
-
 
 
 # ---------- Сторис со сборкой с сайта (номер нужен и для своего фото: photos/<номер>.jpg) ----------
@@ -714,7 +756,7 @@ def ask_news(items):
 
 
 def fetch_article(url):
-    """Текст статьи целиком (абзацы) и адрес её главной картинки. Не получилось: ("", None)."""
+    """Текст статьи целиком (абзацы) и код её страницы. Не получилось: ("", "")."""
     try:
         r = requests.get(url, headers=UA, timeout=30)
         r.raise_for_status()
@@ -723,10 +765,10 @@ def fetch_article(url):
         page = re.sub(r"<(script|style|noscript|aside|footer|nav)\b.*?</\1>", " ", r.text, flags=re.S | re.I)
         paras = [re.sub(r"\s+", " ", htmllib.unescape(re.sub(r"<[^>]+>", " ", p))).strip()
                  for p in re.findall(r"<p\b[^>]*>(.*?)</p>", page, re.S | re.I)]
-        return "\n".join(p for p in paras if len(p) > 40)[:10000], _meta(r.text, "og:image")
+        return "\n".join(p for p in paras if len(p) > 40)[:10000], r.text
     except Exception as e:
         print("Статья не открылась:", e)
-        return "", None
+        return "", ""
 
 
 def _load_picture(url):
@@ -767,15 +809,77 @@ def steam_art(game):
         return None
 
 
-def news_picture(game, article_image):
-    """Фон для новости: заставка игры, иначе картинка из новости, иначе None (светлый фон)."""
+def find_pictures(game, page):
+    """Картинки к новости: официальный трейлер из статьи, официальный сайт игры, картинка самой статьи."""
+    urls = []
+    for v in re.findall(r"(?:youtube(?:-nocookie)?\.com/(?:embed/|watch\?v=)|youtu\.be/)([\w-]{11})", page):
+        urls.append(("трейлер", f"https://i.ytimg.com/vi/{v}/maxresdefault.jpg"))
+    urls = list(dict.fromkeys(urls))[:3]
+    name = re.sub(r"[^a-z0-9]", "", (game or "").lower())
+    for link in dict.fromkeys(re.findall(r'href="(https?://[^"]+)"', page)):
+        host = requests.utils.urlparse(link).hostname or ""
+        if len(name) >= 4 and name in re.sub(r"[^a-z0-9]", "", host):
+            try:                                 # в адресе сайта есть название игры: это её сайт
+                r = requests.get(link, headers=UA, timeout=30)
+                r.raise_for_status()
+                og = _meta(r.text, "og:image")
+                if og:
+                    urls.append(("сайт игры", urljoin(r.url, og)))
+            except Exception as e:
+                print("Сайт игры не открылся:", link, e)
+            break
+    og = _meta(page, "og:image")
+    if og:
+        urls.append(("статья", og))
+    return [(src, im) for src, u in urls if (im := _load_picture(u)) is not None]
+
+
+def ask_picture(game, title, pics):
+    """Claude смотрит на картинки и выбирает ту, по которой сразу узнают игру.
+    Возвращает (номер, где по ширине главный объект: 0 слева, 1 справа)."""
+    import anthropic, base64
+    content = []
+    for n, im in enumerate(pics):
+        small = im.convert("RGB")
+        small.thumbnail((800, 800))
+        buf = io.BytesIO()
+        small.save(buf, "JPEG", quality=85)
+        content += [{"type": "text", "text": f"Картинка {n}:"},
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                 "data": base64.b64encode(buf.getvalue()).decode()}}]
+    content.append({"type": "text", "text":
+        f"Новость: {title}. Игра: {game or 'нет, новость не об игре'}. Выбери картинку для фона сторис. "
+        "Лучше всего яркая официальная заставка или обложка с названием, по которой тему сразу узнают. "
+        "Хуже: тёмный кадр с одним логотипом, размытый скриншот, лица ведущих, картинка не по теме. "
+        'Верни ТОЛЬКО JSON: {"index": номер, "focus": число от 0 до 1, где по ширине центр главного объекта}'})
+    try:
+        msg = anthropic.Anthropic().messages.create(model=NEWS_MODEL, max_tokens=3000,
+                                                    messages=[{"role": "user", "content": content}])
+        text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
+        data = json.loads(text[text.index("{"): text.rindex("}") + 1])
+        n = int(data["index"])
+        if 0 <= n < len(pics):
+            return n, min(max(float(data["focus"]), 0), 1)
+    except Exception as e:
+        print("Выбор картинки не получился, беру первую:", e)
+    return 0, 0.5
+
+
+def news_picture(game, title, page):
+    """Фон новости для render: {"bg": картинка, "focus": ...}.
+    Заставка из Steam идёт на весь экран; остальные картинки целиком сверху, чтобы игру узнали."""
     im = steam_art(game) if game else None
     if im is not None:
-        print("Фон: заставка игры из Steam:", game)
-        return im
-    im = _load_picture(article_image) if article_image else None
-    print("Фон:", "картинка из новости" if im is not None else "обычный светлый")
-    return im
+        focus = ask_picture(game, title, [im])[1]
+        print("Фон: заставка игры из Steam:", game, "| центр", focus)
+        return {"bg": im, "focus": focus}
+    found = find_pictures(game, page)
+    if not found:
+        print("Фон: обычный светлый")
+        return {}
+    n = ask_picture(game, title, [im for _, im in found])[0] if len(found) > 1 else 0
+    print("Фон:", found[n][0], "| было вариантов:", len(found))
+    return {"bg": found[n][1]}
 
 
 def write_news(item, article):
@@ -826,7 +930,7 @@ def news():
             print("Подходящей громкой новости пока нет")
             return
         src = pick["item"]["source"]
-        article, article_image = fetch_article(pick["item"]["link"])
+        article, page = fetch_article(pick["item"]["link"])
         print("Длина текста статьи:", len(article))
         if len(article) > 400:
             try:
@@ -842,7 +946,7 @@ def news():
     name = f"news-{today}.jpg"
     render(f"{OUT}/{name}", pick["title"], pick["points"], (1080, 1920),
            footer="Источник: " + pick["item"]["source"], kicker="ИГРОВЫЕ НОВОСТИ",
-           bg=news_picture(game, article_image) if NEWS_STYLE == "3" else None)
+           **(news_picture(game, pick["title"], page) if NEWS_STYLE == "3" else {}))
     with open(mpath, "w", encoding="utf-8") as f:
         json.dump({"date": today, "items": [{"type": "story", "files": [name], "caption": ""}]}, f, ensure_ascii=False, indent=2)
     state = {"date": today, "count": state["count"] + 1, "posted": (state.get("posted", []) + [pick["item"]["link"]])[-100:]}

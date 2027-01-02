@@ -19,28 +19,20 @@ jobs:
         run: |
           mkdir -p preview
           python - <<'P'
-          import re, io, requests, bot
-          from PIL import Image
-          U = "https://www.pcgamer.com/games/the-elder-scrolls/its-happening-skyblivion-finally-has-a-release-date/"
-          page = requests.get(U, headers=bot.UA, timeout=30).text
-          links = sorted(set(re.findall(r'href="(https?://[^"]+)"', page)))
-          print("ПРОВЕРКА ссылки", [l for l in links if "pcgamer" not in l and "futureplc" not in l][:60])
-          yt = sorted(set(re.findall(r"(?:youtube(?:-nocookie)?\.com/(?:embed/|watch\?v=)|youtu\.be/|ytimg\.com/vi/)([\w-]{11})", page)))
-          print("ПРОВЕРКА youtube", yt)
-          def save(n, u):
-              try:
-                  r = requests.get(u, headers=bot.UA, timeout=30); r.raise_for_status()
-                  im = Image.open(io.BytesIO(r.content)).convert("RGB"); print("ПРОВЕРКА", n, u, im.size); im.thumbnail((1280, 1280)); im.save(f"preview/{n}.jpg")
-              except Exception as e: print("ПРОВЕРКА", n, u, e)
-          save("og", bot._meta(page, "og:image"))
-          for v in yt[:3]: save("yt-" + v, f"https://i.ytimg.com/vi/{v}/maxresdefault.jpg")
-          for s in ["https://skyblivion.com/", "https://www.skyblivion.com/"]:
-              try:
-                  r = requests.get(s, headers=bot.UA, timeout=30); print("ПРОВЕРКА сайт", s, r.status_code, bot._meta(r.text, "og:image"), re.findall(r'[^"\s(]+\.(?:jpe?g|png|webp)', r.text)[:25])
-                  o = bot._meta(r.text, "og:image")
-                  if o: save("site", requests.compat.urljoin(r.url, o)); break
-              except Exception as e: print("ПРОВЕРКА сайт", s, e)
-          r = requests.get("https://store.steampowered.com/api/storesearch/", params={"term": "Skyblivion", "l": "english", "cc": "US"}, timeout=30); print("ПРОВЕРКА steam", r.text[:400])
+          import datetime, bot
+          now = datetime.datetime.now(datetime.timezone.utc)
+          def go(tag, title, link):
+              it = {"title": title, "link": link, "date": now, "source": "PC Gamer"}
+              art, page = bot.fetch_article(link)
+              t, p, g = bot.write_news(it, art)
+              print("ПРОВЕРКА", tag, t, p, g)
+              bot.render(f"preview/{tag}.jpg", t, p, (1080, 1920), footer="Источник: PC Gamer", kicker="ИГРОВЫЕ НОВОСТИ", **bot.news_picture(g, t, page))
+          go("sky", "It's happening! Skyblivion finally has a release date", "https://www.pcgamer.com/games/the-elder-scrolls/its-happening-skyblivion-finally-has-a-release-date/")
+          go("witch", "New cozy games January 2027", "https://www.pcgamer.com/games/new-cozy-games-january-2027/")
+          bot.render("preview/elden.jpg", "Пример фона: Elden Ring", ["Так выглядит заставка из Steam", "Здесь будет текст новости"], (1080, 1920), footer="Источник: PC Gamer", kicker="ИГРОВЫЕ НОВОСТИ", **bot.news_picture("ELDEN RING", "Elden Ring", ""))
+          hw = next(i for i in bot.collect_news() if i["source"] == "Tom's Hardware")
+          art, page = bot.fetch_article(hw["link"]); t, p, g = bot.write_news(hw, art); print("ПРОВЕРКА hw", t, g)
+          bot.render("preview/hw.jpg", t, p, (1080, 1920), footer="Источник: Tom's Hardware", kicker="ИГРОВЫЕ НОВОСТИ", **bot.news_picture(g, t, page))
           P
           git config user.name "bot"
           git config user.email "bot@users.noreply.github.com"
